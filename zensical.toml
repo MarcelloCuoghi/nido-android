@@ -4,7 +4,7 @@
 [project]
 site_name = "Nido Android"
 site_description = "App Android Nido e runtime di monitoraggio OpenNest"
-site_url = "https://MarcelloCuoghi.github.io/nido-android/"
+site_url = "https://marcellocuoghi.github.io/nido-android/"
 repo_url = "https://github.com/MarcelloCuoghi/nido-android"
 repo_name = "MarcelloCuoghi/nido-android"
 edit_uri = "edit/master/docs/"
