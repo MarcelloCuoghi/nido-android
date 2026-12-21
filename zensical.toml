@@ -4,9 +4,9 @@
 [project]
 site_name = "Nido Android"
 site_description = "App Android Nido e runtime di monitoraggio OpenNest"
-site_url = "https://__GITHUB_OWNER__.github.io/nido-android/"
-repo_url = "https://github.com/__GITHUB_OWNER__/nido-android"
-repo_name = "__GITHUB_OWNER__/nido-android"
+site_url = "https://MarcelloCuoghi.github.io/nido-android/"
+repo_url = "https://github.com/MarcelloCuoghi/nido-android"
+repo_name = "MarcelloCuoghi/nido-android"
 edit_uri = "edit/master/docs/"
 copyright = "Codice rilasciato con licenza Apache-2.0"
 
