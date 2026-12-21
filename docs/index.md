@@ -2,4 +2,4 @@
 
 - Guida utente e limiti noti (da scrivere prima di qualsiasi distribuzione).
 - Architettura del runtime: vedi RFC-005 in `opennest-specs`.
-- Matrice OEM/Android (AND-T01…24): risultati in `opennest-specs/docs/validation/results/`.
+- Matrice OEM/Android (AND-T01…42, RFC-005 §13): risultati in `opennest-specs/docs/validation/results/`.

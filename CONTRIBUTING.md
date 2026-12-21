@@ -2,12 +2,14 @@
 
 Grazie per l'interesse! Questo documento spiega come proporre modifiche a **nido-android**.
 
+> Progetto sperimentale: non usarlo come protezione antiabbandono, né da solo né in aggiunta al dispositivo del produttore, e mai con un bambino a bordo (RFC-006 §6).
+
 ## Come aiutare
 
 - **Segnalare bug** e incoerenze, con il modulo *Bug* delle issue.
 - **Proporre idee** con il modulo *Idea o proposta*: prima si discute, poi si implementa.
 - **Migliorare la documentazione**: anche la correzione di una riga è utile.
-- **Fare test** su telefoni e dispositivi reali, documentando le condizioni (RFC-006).
+- **Fare test** su telefoni e dispositivi reali, documentando le condizioni (RFC-006): solo con carichi rappresentativi, mai con un bambino a bordo e mai su un dispositivo usato come protezione reale (H-13, RFC-005 §4.4).
 - **Revisionare** PR e RFC aperte.
 
 Problemi di sicurezza o che possono causare un mancato allarme: **non** in issue pubbliche, vedi [SECURITY.md](SECURITY.md).
@@ -56,7 +58,7 @@ Messaggi di commit e titoli delle PR seguono [Conventional Commits](https://www.
 | `!` o footer `BREAKING CHANGE:` | modifica incompatibile | minor finché siamo in `0.x`, poi major |
 
 Scope suggeriti: app, runtime, ble, cdm, fgs, recovery, notifications, diagnostics, build, ci, deps.
-Descrizione all'imperativo, minuscola, senza punto finale. Es. `fix(core-safety): non ripristinare SAFE dopo reboot`.
+Descrizione all'imperativo, minuscola, senza punto finale. Es. `fix(recovery): non ripristinare EMPTY_OBSERVED dopo il riavvio`.
 
 ## Rilasci
 
@@ -68,7 +70,7 @@ Il CHANGELOG è generato automaticamente; i rilasci li decide il curatore. Vedi 
 - Mai `WorkManager`/`JobScheduler` per tempistiche safety-critical (AND-004).
 - Niente bypass non documentati (overlay, accessibility, esenzioni batteria non giustificate) (RFC-005 §8).
 - `notify()` senza eccezioni non vuol dire «consegnato»; la percezione umana è un evento separato.
-- Testi UI: mai promettere sicurezza («Seggiolino rilevato vuoto», non «Bambino al sicuro»).
+- Testi UI: mai promettere sicurezza («Seggiolino rilevato vuoto», non «Bambino al sicuro»); sotto L3 sempre «sperimentale: non usare come protezione» (AND-022).
 - Keystore e credenziali di firma solo come secret di GitHub, mai nel repository.
 
 ## Licenza dei contributi

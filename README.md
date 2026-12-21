@@ -2,33 +2,33 @@
 
 App Android **Nido** e runtime di monitoraggio Android per OpenNest (RFC-005).
 
-> Prototipo sperimentale. Android può terminare processi, bloccare foreground service e sopprimere notifiche: Nido non garantisce monitoraggio continuo né consegna degli allarmi. Non sostituire l'app del produttore.
+> Progetto sperimentale: non usarlo come protezione antiabbandono, né da solo né in aggiunta al dispositivo del produttore, e mai con un bambino a bordo (RFC-006 §6). Android può terminare processi, bloccare i servizi in foreground e sopprimere notifiche e audio: Nido non garantisce né un monitoraggio continuo né la consegna degli allarmi.
 
 ## Moduli
 
 | Modulo | Ruolo (RFC-005) |
 |---|---|
-| `app/` | UI (Compose), onboarding/setup wizard, schermata diagnostica |
-| `android-runtime/monitoring-coordinator/` | `MonitoringCoordinator`, `ProtectionReadiness`, permessi e capability (§2, §6) |
-| `android-runtime/companion-association/` | `CompanionDeviceManager`, scan filtrato con `PendingIntent` (§4) |
-| `android-runtime/ble-transport/` | Scan, GATT, coda operazioni, subscription, reconnect (§7) |
-| `android-runtime/foreground-service/` | `MonitoringService` di tipo `connectedDevice` (§5) |
-| `android-runtime/recovery/` | Boot, package replaced, presence callback, gap di monitoraggio (§8) |
-| `android-runtime/notification-delivery/` | Canali `nido.monitoring`/`warning`/`critical`, `PlatformAlarmDelivery` (§9) |
-| `android-runtime/diagnostics/` | Health snapshot, export log redatto (§12) |
+| `app/` | Interfaccia (Compose), configurazione guidata, schermata diagnostica |
+| `android-runtime/monitoring-coordinator/` | `MonitoringCoordinator` (ospita `OpenNestEngine`, RFC-007), `ProtectionReadiness` con la tabella normativa, permessi, `Configure` (§1, §2, §6) |
+| `android-runtime/companion-association/` | `CompanionDeviceManager`, eventi di presenza, `CompanionDeviceService`, fuori dal percorso d'allarme (AND-020); la scansione con `PendingIntent` è solo un segnale ausiliario (§4) |
+| `android-runtime/ble-transport/` | Implementazione di `GattLink`: GATT, coda operazioni, `connectionId`, sottoscrizioni, riconnessione persistente, vitalità del collegamento e stato dell'adattatore Bluetooth (§7, AND-017…019) |
+| `android-runtime/foreground-service/` | `MonitoringService` di tipo `connectedDevice`, `WakeDeadlineScheduler` (§5, §8.1) |
+| `android-runtime/recovery/` | Boot, aggiornamento, cronologia di uscita e `RecoveryGap`, `RoomStateStore`, Direct Boot in valutazione (§8.2, §8.3, §10) |
+| `android-runtime/notification-delivery/` | Canali `nido.monitoring`/`session`/`warning`/`critical`, audio `USAGE_ALARM` e vibrazione con conteggio per incidente, `PlatformAlarmDelivery`, test d'avviso (§9) |
+| `android-runtime/diagnostics/` | Snapshot di salute, stato dell'ibernazione, esportazione redatta dei log (§10, §12) |
 
 Dipende da `opennest-core` (composite build `includeBuild("../opennest-core")`).
 
 ## Test
 
-- **Unit** in `<modulo>/src/test/kotlin` (JVM, Robolectric dove serve).
-- **Instrumented** in `<modulo>/src/androidTest/kotlin`: permessi, canali di notifica, Room, lifecycle del service.
-- **Scenari ADB** in `tools/adb/`: standby, process kill, revoca permessi (matrice AND-T01…24).
-- I risultati delle prove su telefoni reali vanno in `opennest-specs/docs/validation/results/`.
+- **Test unitari** in `<modulo>/src/test/kotlin` (JVM, Robolectric dove serve).
+- **Test strumentali** in `<modulo>/src/androidTest/kotlin`: permessi, canali di notifica, Room, ciclo di vita del servizio.
+- **Scenari ADB** in `tools/adb/`: standby, terminazione del processo, revoca dei permessi (matrice AND-T01…42).
+- Le prove su telefoni reali usano solo carichi rappresentativi, mai un bambino, e mai un dispositivo usato come protezione reale (AND-013). I risultati vanno in `opennest-specs/docs/validation/results/`, nel formato di RFC-006 §10.
 
 ## Build
 
-_Da creare:_ `settings.gradle.kts`, version catalog, `minSdk` 26 provvisorio (RFC-005 §16).
+_Da creare:_ `settings.gradle.kts`, version catalog, `minSdk` 31 proposto e `targetSdk` 36 (RFC-005 §3.2).
 
 ## Contribuire
 
