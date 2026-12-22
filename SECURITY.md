@@ -20,4 +20,4 @@ Il progetto è mantenuto da volontari: non ci sono tempi di risposta garantiti, 
 
 ## Versioni supportate
 
-Solo l'ultima versione `0.x`. Il progetto è sperimentale e **non deve essere usato come unica protezione antiabbandono**.
+Solo l'ultima versione `0.x`. Progetto sperimentale: **non usarlo come protezione antiabbandono, né da solo né in aggiunta al dispositivo del produttore, e mai con un bambino a bordo** (RFC-006 §6).
