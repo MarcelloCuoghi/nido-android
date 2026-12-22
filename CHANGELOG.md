@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.2](https://github.com/MarcelloCuoghi/nido-android/compare/v0.0.1...v0.0.2) (2026-12-22)
+
+
+### Documentazione
+
+* allinea la documentazione alle RFC 0.2 ([#5](https://github.com/MarcelloCuoghi/nido-android/issues/5)) ([b621869](https://github.com/MarcelloCuoghi/nido-android/commit/b621869d222d778a739b97d12b9f6edfdcfc6d0fa54378e6a2686bdc7c07dd84))
+
 ## 0.0.1 (2026-12-21)
 
 
