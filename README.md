@@ -16,6 +16,7 @@ App Android **Nido** e runtime di monitoraggio Android per OpenNest (RFC-005).
 | `android-runtime/recovery/` | Boot, aggiornamento, cronologia di uscita e `RecoveryGap`, `RoomStateStore`, Direct Boot in valutazione (§8.2, §8.3, §10) |
 | `android-runtime/notification-delivery/` | Canali `nido.monitoring`/`session`/`warning`/`critical`, audio `USAGE_ALARM` e vibrazione con conteggio per incidente, `PlatformAlarmDelivery`, test d'avviso (§9) |
 | `android-runtime/diagnostics/` | Snapshot di salute, stato dell'ibernazione, esportazione redatta dei log (§10, §12) |
+| `android-runtime/travel-context/` | Contesto di viaggio facoltativo: riconoscimento dell'attività o velocità della posizione tradotti in `PhoneMotion`; mai coordinate fuori dalla memoria del processo (§6.3, AND-023) |
 
 Dipende da `opennest-core` (composite build `includeBuild("../opennest-core")`).
 
@@ -23,7 +24,7 @@ Dipende da `opennest-core` (composite build `includeBuild("../opennest-core")`).
 
 - **Test unitari** in `<modulo>/src/test/kotlin` (JVM, Robolectric dove serve).
 - **Test strumentali** in `<modulo>/src/androidTest/kotlin`: permessi, canali di notifica, Room, ciclo di vita del servizio.
-- **Scenari ADB** in `tools/adb/`: standby, terminazione del processo, revoca dei permessi (matrice AND-T01…42).
+- **Scenari ADB** in `tools/adb/`: standby, terminazione del processo, revoca dei permessi (matrice AND-T01…47).
 - Le prove su telefoni reali usano solo carichi rappresentativi, mai un bambino, e mai un dispositivo usato come protezione reale (AND-013). I risultati vanno in `opennest-specs/docs/validation/results/`, nel formato di RFC-006 §10.
 
 ## Build

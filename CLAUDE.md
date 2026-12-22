@@ -8,6 +8,7 @@ Vale anche il `CLAUDE.md` del workspace (cartella superiore). Specifica principa
 - Gestire esplicitamente `SecurityException`, `ForegroundServiceStartNotAllowedException`, errori GATT, morte del processo.
 - Mai stringhe UI che dichiarino o lascino intendere una protezione: niente «sicura», «garantita», «certificata», «omologata», «funziona sempre in background». Seguire RFC-005 §12 e RFC-006 §11; sotto L3 lo stato massimo è `EXPERIMENTAL_ACTIVE`, mai verde (AND-022).
 - Radio e permessi: inviare sempre `ConditionsChanged` con l'insieme completo; non aspettare i callback GATT per sapere che il Bluetooth è spento (AND-018). La revoca di un permesso termina il processo: non esiste un evento di revoca in-process.
+- Contesto di viaggio: inviare `MotionChanged` a ogni cambio di categoria e `UNKNOWN` quando la sorgente manca; mai coordinate o velocità nei log, nel database o nell'esportazione (AND-023).
 - Una terminazione voluta dall'utente non disattiva il monitoraggio (AND-016); solo `disableMonitoring` lo fa.
 - Prove solo con carichi rappresentativi, mai con bambini, e sotto L3 mai su un dispositivo usato come protezione reale (AND-013).
 
