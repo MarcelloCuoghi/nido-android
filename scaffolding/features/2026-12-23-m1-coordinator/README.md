@@ -22,9 +22,9 @@
 | 2026-12-23 | Un canale di notifica non ancora creato conta come bloccato | Non può consegnare nulla |
 | 2026-12-23 | Ibernazione letta con `isAutoRevokeWhitelisted` e non con `PackageManagerCompat` | Con `minSdk` 31 basta l'API di piattaforma, senza una dipendenza in più |
 
-## Da portare nella RFC-005
+## Prontezza e stato dell'engine
 
-La tabella di §6.1 non copre lo stato dell'engine. Scelta prudente nel codice, da confermare:
+La tabella dei blocchi di §6.1 non copriva lo stato dell'engine. Scelta prudente, confermata dal curatore il 2026-12-23 e aggiunta alla RFC-005 §6.1:
 
 - engine non in esecuzione, dispositivo non valutato o solo `RESEARCH_ONLY` → `UNAVAILABLE`;
 - salvataggio degradato, stato perso, sessione con valutazione diversa da `MONITORING` → `DEGRADED`;
