@@ -14,7 +14,7 @@ Vale anche il `CLAUDE.md` del workspace (cartella superiore). Specifica principa
 
 ## Comandi
 
-_Da definire quando esiste il build Gradle_ (es. `./gradlew :app:assembleDebug`, `./gradlew check`, `./gradlew connectedCheck`).
+`./gradlew check` compila, testa (Robolectric) e controlla con lint; `./gradlew :android-runtime:recovery:testDebugUnitTest` solo i test di un modulo. Serve `../opennest-core` sulla versione compatibile. Nomi brevi nei test che scrivono file: su Windows SQLite si ferma a 260 caratteri di percorso.
 
 ## Git
 
