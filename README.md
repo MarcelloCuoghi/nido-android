@@ -35,7 +35,7 @@ Servono un JDK 21, l'Android SDK (`local.properties` con `sdk.dir`, oppure `ANDR
 ./gradlew check
 ```
 
-`minSdk` 31, `compileSdk` 36 (RFC-005 §3.2). Per ora il build contiene solo `android-runtime/recovery`: gli altri moduli entrano in `settings.gradle.kts` quando hanno codice. Non esiste ancora un'app installabile.
+`minSdk` 31, `compileSdk` 36 (RFC-005 §3.2). Per ora il build contiene `android-runtime/recovery` e `android-runtime/monitoring-coordinator`: gli altri moduli entrano in `settings.gradle.kts` quando hanno codice. Non esiste ancora un'app installabile.
 
 ## Contribuire
 
