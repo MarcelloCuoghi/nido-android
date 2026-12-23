@@ -40,6 +40,8 @@ Servono un JDK 21, l'Android SDK (`local.properties` con `sdk.dir`, oppure `ANDR
 
 `./gradlew :app:assembleDebug` produce l'app della milestone M1: funziona **solo con dispositivi simulati**, non emette alcun allarme e non va usata come protezione.
 
+Il carattere incluso, Atkinson Hyperlegible Next, ha licenza SIL Open Font License 1.1 (`app/src/main/assets/licenses/`).
+
 ## Contribuire
 
 Segnalazioni, idee e contributi sono benvenuti: leggi [CONTRIBUTING.md](CONTRIBUTING.md) e il [Codice di condotta](CODE_OF_CONDUCT.md). Problemi di sicurezza o che possono causare un mancato allarme: **non** aprire una issue pubblica, segui [SECURITY.md](SECURITY.md).

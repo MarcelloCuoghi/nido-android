@@ -18,9 +18,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.opennest.adapters.simulator.SimulatedDevice
 import org.opennest.adapters.simulator.SimulatorAdapter
+import org.opennest.core.alarm.AlarmUserAction
 import org.opennest.core.api.DeviceId
+import org.opennest.core.api.IncidentId
 import org.opennest.core.api.LoadState
 import org.opennest.core.engine.AuditIdentity
+import org.opennest.core.engine.EngineInput
 import org.opennest.core.engine.EngineSnapshot
 import org.opennest.core.engine.OpenNestEngine
 import org.opennest.nido.runtime.coordinator.AndroidPlatformStatus
@@ -57,6 +60,9 @@ class NidoApplication : Application(), MonitoringHostProvider {
     }
 }
 
+/** Che cosa fa il sensore finto; `null` = non ancora mosso. Non è lo stato letto da Nido. */
+internal data class SimulatedState(val loaded: Boolean? = null, val inRange: Boolean = true)
+
 /** Esito dell'ultimo comando, da mostrare all'utente. */
 internal enum class Notice { ENABLE_REJECTED, REVIEW_BEFORE_DISABLE, COMMAND_FAILED }
 
@@ -72,6 +78,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     private val serviceDenied = AtomicBoolean(false)
     private val platform = CompletableDeferred<AndroidPlatformStatus>()
     private val coordinator = CompletableDeferred<MonitoringCoordinator>()
+    private val engineHost = CompletableDeferred<OpenNestEngine>()
 
     private val mutableHealth = MutableStateFlow(
         RuntimeHealthSnapshot(ProtectionReadiness.UNAVAILABLE, emptyMap(), emptySet(), emptySet(), null, null),
@@ -83,6 +90,8 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     override val engine: StateFlow<EngineSnapshot> = mutableEngine.asStateFlow()
     val confirmed: StateFlow<Set<DeviceId>> = mutableConfirmed.asStateFlow()
     val notice: StateFlow<Notice?> = mutableNotice.asStateFlow()
+    private val mutableSimulated = MutableStateFlow<Map<DeviceId, SimulatedState>>(emptyMap())
+    val simulated: StateFlow<Map<DeviceId, SimulatedState>> = mutableSimulated.asStateFlow()
 
     init {
         scope.launch { start() }
@@ -113,6 +122,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
         }
         platform.complete(status)
         runtime.start(process.previous)
+        engineHost.complete(host)
         coordinator.complete(runtime)
         // La conferma si interrompe con il processo: si riprende. Per i dispositivi già confermati ritorna subito.
         health.first { it.lastRecoveryAt != null }.deviceReadiness.keys.forEach(::confirm)
@@ -171,15 +181,33 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
         mutableNotice.value = if (result is DisableResult.RequiresRiskReview) Notice.REVIEW_BEFORE_DISABLE else null
     }
 
+    /** Presa visione: non chiude il rischio (RFC-004 §7). */
+    fun acknowledge(id: IncidentId): Job = command { engineHost.await().submit(EngineInput.User(AlarmUserAction.Acknowledge(id))) }
+
+    /** Attestazione, già confermata in due passi dall'interfaccia (ALM-015). L'esito si legge da [engine]. */
+    fun confirmPhysicalCheck(id: DeviceId): Job =
+        command { engineHost.await().submit(EngineInput.User(AlarmUserAction.ConfirmPhysicalCheck(id))) }
+
+    fun clearNotice() {
+        mutableNotice.value = null
+    }
+
     // --- Dispositivo simulato ---
 
     fun setLoad(id: DeviceId, loaded: Boolean) {
-        transport.deviceOf(id)?.setLoad(if (loaded) LoadState.LOAD_DETECTED else LoadState.NO_LOAD)
+        val device = transport.deviceOf(id) ?: return
+        device.setLoad(if (loaded) LoadState.LOAD_DETECTED else LoadState.NO_LOAD)
+        simulate(id) { it.copy(loaded = loaded) }
     }
 
     fun setInRange(id: DeviceId, inRange: Boolean) {
-        if (transport.deviceOf(id) != null) transport.setInRange(id, inRange)
+        if (transport.deviceOf(id) == null) return
+        transport.setInRange(id, inRange)
+        simulate(id) { it.copy(inRange = inRange) }
     }
+
+    private fun simulate(id: DeviceId, change: (SimulatedState) -> SimulatedState) =
+        mutableSimulated.update { it + (id to change(it[id] ?: SimulatedState())) }
 
     private companion object {
         const val TAG = "Nido"

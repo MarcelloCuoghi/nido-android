@@ -12,6 +12,7 @@ android {
         targetSdk = 36 // RFC-005 §3.2
         versionCode = 1
         versionName = "0.1.0-m1"
+        resValue("string", "app_version", "0.1.0-m1")
     }
     buildFeatures.compose = true
     lint.disable += "OldTargetApi" // il passaggio a 37 cambia le regole sull'audio in background: va pianificato (RFC-005 §3.2)
@@ -27,7 +28,6 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.compose)
-    debugImplementation(libs.compose.ui.test.manifest)
 
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)

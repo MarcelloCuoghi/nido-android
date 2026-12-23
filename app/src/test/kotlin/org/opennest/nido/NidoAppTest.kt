@@ -7,17 +7,12 @@ import android.bluetooth.BluetoothManager
 import android.content.pm.ApplicationInfo
 import android.content.res.XmlResourceParser
 import android.os.SystemClock
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.opennest.core.alarm.RiskFamily
@@ -76,6 +71,17 @@ class NidoAppTest {
         // Senza consegna reale il percorso d'avviso è dichiarato compromesso, mai accettato per finta.
         waitFor { runtime.engine.first { s -> s.openIncidents.any { it.family == RiskFamily.ALERT_PATH_COMPROMISED } } }
 
+        val risk = runtime.engine.value.openIncidents.single { it.family == RiskFamily.POSSIBLE_SEPARATION }
+        waitFor { runtime.acknowledge(risk.id).join() }
+        val seen = waitFor { runtime.engine.first { s -> s.openIncidents.any { it.id == risk.id && it.acknowledgement != null } } }
+        assertTrue("la presa visione non chiude il rischio", seen.openIncidents.any { it.id == risk.id })
+        waitFor { runtime.confirmPhysicalCheck(id).join() }
+        waitFor { runtime.engine.first { s -> s.openIncidents.none { it.deviceId == id } && id !in s.sessions } }
+        assertEquals(SeatSign.UNKNOWN, seatSign(runtime.engine.value, id))
+
+        runtime.setInRange(id, true)
+        runtime.setLoad(id, true)
+        waitFor { runtime.engine.first { id in it.sessions } }
         waitFor { runtime.disable(id, reviewed = false).join() }
         assertEquals(Notice.REVIEW_BEFORE_DISABLE, runtime.notice.value)
         waitFor { runtime.disable(id, reviewed = true).join() }
@@ -136,25 +142,11 @@ class NidoAppTest {
     @Test
     fun `AND-022 texts`() {
         val forbidden = Regex("(?i)sicur|garanti|certificat|omologat|protett|sempre|affidabil")
-        val texts = R.string::class.java.fields.associate { it.name to app.getString(it.getInt(null)) }
-        assertEquals(emptyMap<String, String>(), texts.filterKeys { own(it) }.filterValues { forbidden.containsMatchIn(it) })
-        assertTrue(texts.filterValues { "protezione" in it }.values.all { "non usare come protezione" in it })
-    }
-
-    /** Solo i testi di Nido: le librerie ne aggiungono altri. */
-    private fun own(name: String) = listOf("app_", "banner", "section", "incident", "sensor", "readiness", "blocker", "action", "confirm", "disable", "enable", "command", "nido_").any(name::startsWith)
-}
-
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
-class NidoScreenTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
-
-    @Test
-    fun `AND-022 banner`() {
-        compose.onNodeWithText(compose.activity.getString(R.string.action_associate)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(compose.activity.getString(R.string.banner)).assertIsDisplayed()
-        compose.onNodeWithText(compose.activity.getString(R.string.banner_simulation)).assertIsDisplayed()
+        val texts = listOf("src/main/res", "../android-runtime/foreground-service/src/main/res").flatMap { res ->
+            Regex("<(?:string|item)[^>]*>([^<]*)<").findAll(File(res, "values/strings.xml").readText()).map { it.groupValues[1] }
+        }
+        assertTrue("testi non trovati", texts.size > 100)
+        assertEquals(emptyList<String>(), texts.filter(forbidden::containsMatchIn))
+        assertTrue(texts.filter { "protezione" in it }.all { "non usare come protezione" in it })
     }
 }

@@ -20,6 +20,11 @@ Un'app installabile che ospita il runtime con dispositivi simulati: associazione
 | 2026-12-23 | Senza `BLUETOOTH_CONNECT` il servizio non parte nemmeno | `startForeground` lancerebbe a servizio già avviato |
 | 2026-12-23 | Il manifest dichiara solo i permessi usati in M1 | Gli altri entrano con le parti che li usano |
 | 2026-12-23 | Compose BOM 2025.05.01 | Compatibile con Kotlin 2.0.21 e `compileSdk` 36 |
+| 2026-12-23 | Stile e schermate dai mockup approvati dal curatore: variante A, a schede | La variante B, a fasce, è stata scartata |
+| 2026-12-23 | Un rischio critico riporta allo stato da qualunque schermata; le sezioni restano raggiungibili | Nella simulazione serve tornare ai comandi per riavvicinare il telefono |
+| 2026-12-23 | «Ho visto» e verifica di persona sono comandi separati; il secondo passo si chiude solo quando il Core non ha più incidenti del dispositivo | ALM-015; un rifiuto non deve sembrare riuscito |
+| 2026-12-23 | Nido apre le impostazioni ma non le cambia, nemmeno il volume | RFC-005 §9.2 |
+| 2026-12-23 | Carattere Atkinson Hyperlegible Next incluso nell'app | Leggibilità; licenza SIL OFL 1.1 in `app/src/main/assets/licenses/` |
 
 ## Da portare nella RFC-005
 
@@ -28,7 +33,6 @@ Un'app installabile che ospita il runtime con dispositivi simulati: associazione
 
 ## Limiti
 
-- Provato solo sulla JVM (Robolectric), mai su un telefono: avvio del servizio, notifica, schermata e terminazioni sono da verificare.
+- Sul Pixel 9a (Android 17) verificati installazione, avvio, servizio in foreground `connectedDevice` e schermata di attestazione. Restano da provare terminazioni, schermo spento a lungo e altri telefoni.
 - Non è il monitoraggio di M2: niente ripartenza dopo un riavvio, niente attivazione automatica.
-- Presa visione e attestazione non hanno ancora un comando nell'interfaccia; un incidente si chiude disabilitando il monitoraggio.
 - Dopo la morte del processo il dispositivo simulato riparte con lo stato della seduta sconosciuto.
