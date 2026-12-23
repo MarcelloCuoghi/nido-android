@@ -224,7 +224,7 @@ class CoordinatorTest {
                 delay(10)
             }
         }
-        assertEquals(ProtectionReadiness.DEGRADED, run.untilHealth { it.readiness != ProtectionReadiness.EXPERIMENTAL_ACTIVE }.readiness)
+        run.untilHealth { it.readiness == ProtectionReadiness.DEGRADED }
         val before = transport.connections
         transport.setInRange(id, true)
         eventually { transport.connections > before }
@@ -273,14 +273,15 @@ class CoordinatorTest {
         assertEquals(ProtectionReadiness.UNAVAILABLE, health.readiness)
         run.until { it.assessments[id]?.monitoringClass == MonitoringClass.RESEARCH_ONLY }
         assertNull(run.runtime.health.value.lastSensorObservationAt)
-        assertFalse(config.devices.getValue(id).firmwareSupported)
+        // Il salvataggio segue l'engine: si aspetta.
+        eventually { !config.devices.getValue(id).firmwareSupported }
 
         // Alla connessione successiva il firmware si rilegge.
         device.info = FirmwareInfo(pad.model, "sim-hw-1", "sim-fw-1")
         transport.setInRange(id, false)
         transport.setInRange(id, true)
         run.until { id in it.sessions }
-        assertTrue(config.devices.getValue(id).firmwareSupported)
+        eventually { config.devices.getValue(id).firmwareSupported }
     }
 
     @Test
@@ -351,8 +352,8 @@ class CoordinatorTest {
 
         assertEquals(DisableResult.Disabled, run.runtime.disableMonitoring(id, riskReviewConfirmed = true))
         assertFalse(config.devices.getValue(id).monitoringEnabled)
-        eventually { kinds().last() == "Platform.LinkChanged" } // dopo il `Configure` (RFC-007 §4.3)
-        assertTrue(kinds().lastIndexOf("Configure") < kinds().lastIndexOf("Platform.LinkChanged"))
+        // Il collegamento si chiude dopo il `Configure` (RFC-007 §4.3); le ricevute degli avvisi arrivano in qualunque momento.
+        eventually { kinds().count { it == "Configure" } == 2 && "Platform.LinkChanged" in kinds().takeLastWhile { it != "Configure" } }
         assertTrue(run.engine.snapshot.value.openIncidents.isEmpty())
         assertEquals(ProtectionReadiness.SETUP_REQUIRED, run.untilHealth { it.monitoredDeviceIds.isEmpty() }.readiness)
     }
@@ -365,7 +366,7 @@ class CoordinatorTest {
         val failure = runCatching { run.runtime.disableMonitoring(id, riskReviewConfirmed = true) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
         run.until { it.assessments[id]?.reasons?.contains(ReasonCode.MONITORING_DISABLED) == false }
-        assertEquals(setOf(id), run.runtime.health.value.monitoredDeviceIds)
+        run.untilHealth { it.monitoredDeviceIds == setOf(id) }
     }
 
     private companion object {
