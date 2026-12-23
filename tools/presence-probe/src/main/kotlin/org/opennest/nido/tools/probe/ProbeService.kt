@@ -8,20 +8,28 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 
-/** Stesso tipo di servizio di Nido. Il battito mostra se resta vivo, e puntuale, dopo la scomparsa (AND-T37). */
+/**
+ * Stesso tipo di servizio di Nido, in due modalità (RFC-005 §4.5): avviato dalla presenza (A) o continuo (B). Il battito
+ * mostra se resta vivo: a CPU sospesa si ferma, e il vuoto nel registro è la misura.
+ */
 class ProbeService : Service() {
     private val events get() = (application as ProbeApplication).events
     private val handler = Handler(Looper.getMainLooper())
+    private var continuous = false
+    private val link by lazy { PersistentLink(this, events::add) }
     private val beat = object : Runnable {
         override fun run() {
-            events.add("ALIVE")
-            handler.postDelayed(this, BEAT_MS)
+            events.add("ALIVE ${batteryPercent()}% ${powerState()}")
+            handler.postDelayed(this, beatMs)
         }
     }
+    private val beatMs get() = if (continuous) CONTINUOUS_BEAT_MS else BEAT_MS
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,10 +50,15 @@ class ProbeService : Service() {
         } catch (e: SecurityException) {
             return denied(e)
         }
-        events.add("SERVICE_FOREGROUND")
+        // Un intent nullo arriva solo quando il sistema ricrea il servizio, e succede solo al continuo.
+        val wasContinuous = continuous
+        continuous = continuous || intent == null || intent.getBooleanExtra(EXTRA_CONTINUOUS, false)
+        events.add(if (intent == null) "SERVICE_RECREATED" else if (continuous) "SERVICE_CONTINUOUS" else "SERVICE_FOREGROUND")
+        if (continuous && !wasContinuous) link.open()
         handler.removeCallbacks(beat)
-        handler.postDelayed(beat, BEAT_MS)
-        return START_NOT_STICKY // un riavvio del sistema falserebbe la misura dell'avvio per presenza
+        handler.post(beat)
+        // Nella modalità A un riavvio del sistema falserebbe la misura dell'avvio per presenza.
+        return if (continuous) START_STICKY else START_NOT_STICKY
     }
 
     private fun denied(e: Exception): Int {
@@ -56,18 +69,28 @@ class ProbeService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(beat)
+        if (continuous) link.close()
         events.add("SERVICE_STOPPED")
         super.onDestroy()
+    }
+
+    private fun batteryPercent() = getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+    private fun powerState(): String {
+        val power = getSystemService(PowerManager::class.java)
+        return if (power.isInteractive) "SCREEN_ON" else if (power.isDeviceIdleMode) "DOZE" else "SCREEN_OFF"
     }
 
     companion object {
         private const val CHANNEL = "probe"
         const val BEAT_MS = 10_000L
+        const val CONTINUOUS_BEAT_MS = 60_000L
+        private const val EXTRA_CONTINUOUS = "continuous"
 
-        fun start(context: Context) {
+        fun start(context: Context, continuous: Boolean = false) {
             val events = (context.applicationContext as ProbeApplication).events
             try {
-                context.startForegroundService(Intent(context, ProbeService::class.java))
+                context.startForegroundService(Intent(context, ProbeService::class.java).putExtra(EXTRA_CONTINUOUS, continuous))
             } catch (e: ForegroundServiceStartNotAllowedException) {
                 events.add("SERVICE_DENIED ${e.javaClass.simpleName}")
             } catch (e: SecurityException) {

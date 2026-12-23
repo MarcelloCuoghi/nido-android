@@ -31,3 +31,19 @@ Ogni riga è `millisecondi dal boot;ora;evento`:
 | AND-T37, in parte | Spegnere la periferica con il servizio attivo | Ritardo di `GONE`; `ALIVE` continua |
 
 L'accoppiamento va provato anche nell'ordine opposto, prima dell'associazione: la documentazione lo raccomanda ma non dice quando.
+
+## Servizio continuo (strategia B)
+
+Basta un telefono. Il servizio resta attivo con una richiesta di connessione persistente; senza periferica associata cerca un indirizzo inventato, cioè il caso del telefono lontano dal seggiolino.
+
+```
+A=org.opennest.nido.tools.probe/.MainActivity
+adb shell am start -n $A --es do continuous
+adb shell am start -n $A --es do stop
+adb exec-out run-as org.opennest.nido.tools.probe cat files/events.csv > events.csv
+sh tools/presence-probe/summary.sh events.csv
+```
+
+- Il battito è ogni minuto e riporta batteria e stato (`SCREEN_ON`, `SCREEN_OFF`, `DOZE`). A CPU sospesa si ferma: il vuoto non significa che il servizio sia morto. Lo è se compare `SERVICE_RECREATED`.
+- `LINK_WAITING_ABSENT`: cerca l'indirizzo inventato. `LINK_CONNECTED`, `LINK_LOST`: esito con la periferica, con il codice grezzo.
+- Per il consumo servono ore, telefono scollegato dal caricatore e debug Wi‑Fi spento, e una notte di confronto senza sonda nelle stesse condizioni. La percentuale della batteria è grossolana: differenze di pochi punti non provano nulla.

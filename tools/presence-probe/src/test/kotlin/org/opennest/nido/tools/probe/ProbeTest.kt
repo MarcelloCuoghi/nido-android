@@ -1,6 +1,8 @@
 package org.opennest.nido.tools.probe
 
 import android.Manifest.permission.BLUETOOTH_CONNECT
+import android.app.Service
+import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -22,6 +24,8 @@ import java.util.concurrent.TimeUnit
 class ProbeTest {
     private val app = ApplicationProvider.getApplicationContext<ProbeApplication>()
 
+    private fun kinds() = app.events.last(20).drop(1).map { it.substringBefore(' ') }
+
     @Test
     fun `appearing starts the service and disappearing does not stop it`() {
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT)
@@ -40,7 +44,31 @@ class ProbeTest {
         ShadowLooper.idleMainLooper(2 * ProbeService.BEAT_MS, TimeUnit.MILLISECONDS)
         service.destroy()
         ShadowLooper.idleMainLooper(ProbeService.BEAT_MS, TimeUnit.MILLISECONDS)
-        assertEquals(listOf("SERVICE_FOREGROUND", "ALIVE", "ALIVE", "SERVICE_STOPPED"), app.events.last(9).drop(1))
+        assertEquals(listOf("SERVICE_FOREGROUND", "ALIVE", "ALIVE", "ALIVE", "SERVICE_STOPPED"), kinds())
+    }
+
+    @Test
+    fun `only the continuous service comes back after the system kills it`() {
+        val presence = Robolectric.buildService(ProbeService::class.java).create()
+        assertEquals(Service.START_NOT_STICKY, presence.get().onStartCommand(Intent(), 0, 1))
+        presence.destroy()
+        val recreated = Robolectric.buildService(ProbeService::class.java).create()
+        assertEquals(Service.START_STICKY, recreated.get().onStartCommand(null, 0, 1))
+        recreated.destroy()
+        assertEquals(listOf("SERVICE_FOREGROUND", "SERVICE_STOPPED", "SERVICE_RECREATED", "LINK_WAITING_ABSENT", "SERVICE_STOPPED"), kinds())
+    }
+
+    @Test
+    fun `the adb command starts the continuous service`() {
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT)
+        Robolectric.buildActivity(MainActivity::class.java, Intent().putExtra(MainActivity.EXTRA_DO, "continuous")).setup().destroy()
+        val started = shadowOf(app).nextStartedService
+        val service = Robolectric.buildService(ProbeService::class.java).create()
+        service.get().onStartCommand(started, 0, 1)
+        // Un evento di presenza durante il continuo non lo declassa e non apre un secondo collegamento.
+        assertEquals(Service.START_STICKY, service.get().onStartCommand(Intent(), 0, 2))
+        service.destroy()
+        assertEquals(1, kinds().count { it == "LINK_WAITING_ABSENT" })
     }
 
     @Test
