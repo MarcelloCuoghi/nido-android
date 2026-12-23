@@ -17,31 +17,28 @@ jobs:
   gradle:
     name: Build e test
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nido-android
     steps:
       - uses: actions/checkout@v7
-      # Finché il build Gradle non esiste il job passa senza fare nulla.
-      - id: detect
-        run: |
-          if [ -f gradlew ]; then echo "gradle=true" >> "$GITHUB_OUTPUT"
-          else echo "gradle=false" >> "$GITHUB_OUTPUT"; echo "::notice::gradlew assente: build saltata"; fi
-      - if: steps.detect.outputs.gradle == 'true'
-        uses: actions/setup-java@v6
+        with:
+          path: nido-android
+      # Composite build: il Core si compila dai sorgenti, nella cartella accanto (settings.gradle.kts).
+      - uses: actions/checkout@v7
+        with:
+          repository: TherBanana/opennest-core
+          path: opennest-core
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
-      - if: steps.detect.outputs.gradle == 'true'
-        uses: gradle/actions/setup-gradle@v6
-      - if: steps.detect.outputs.gradle == 'true'
-        run: ./gradlew check assembleDebug --stacktrace
-      - if: always() && steps.detect.outputs.gradle == 'true'
+      - uses: gradle/actions/setup-gradle@v6
+      # Quando esiste il modulo app si aggiungono assembleDebug e l'APK tra gli artefatti.
+      - run: ./gradlew check --stacktrace
+      - if: always()
         uses: actions/upload-artifact@v7
         with:
           name: test-reports
-          path: "**/build/reports/"
-          if-no-files-found: ignore
-      - if: steps.detect.outputs.gradle == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: apk-debug
-          path: "**/build/outputs/apk/debug/*.apk"
+          path: "nido-android/**/build/reports/"
           if-no-files-found: ignore
