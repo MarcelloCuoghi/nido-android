@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sonda di presenza</string>
+    <string name="about">Strumento di sviluppo di Nido. Misura quando Android si accorge della periferica di prova e se lascia partire un servizio. Non rileva nulla e non dà allarmi.</string>
+    <string name="associate">1. Associa la periferica</string>
+    <string name="bond">2. Accoppia i telefoni</string>
+    <string name="observe">3. Avvia la misura</string>
+    <string name="stop">Ferma il servizio</string>
+    <string name="forget">Dimentica tutto</string>
+    <string name="notification_text">Misura in corso</string>
+</resources>
