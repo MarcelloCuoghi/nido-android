@@ -34,8 +34,12 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
-      # Quando esiste il modulo app si aggiungono assembleDebug e l'APK tra gli artefatti.
-      - run: ./gradlew check --stacktrace
+      - run: ./gradlew check :app:assembleDebug --stacktrace
+      # Solo per prove con dispositivi simulati: non è un rilascio.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nido-debug-apk
+          path: nido-android/app/build/outputs/apk/debug/app-debug.apk
       - if: always()
         uses: actions/upload-artifact@v7
         with:

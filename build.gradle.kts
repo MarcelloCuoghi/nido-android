@@ -1,17 +1,20 @@
+import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.dsl.LibraryExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 
 plugins {
+    alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.ksp) apply false
 }
 
 // Regole comuni ai moduli del runtime: ogni modulo dichiara solo il namespace e le dipendenze.
 subprojects {
-    plugins.withId("com.android.library") {
-        extensions.configure<LibraryExtension> {
+    val android = Action<AppliedPlugin> {
+        extensions.configure<CommonExtension<*, *, *, *, *, *>>("android") {
             compileSdk = 36
             defaultConfig.minSdk = 31 // RFC-005 §3.2
             compileOptions {
@@ -19,7 +22,6 @@ subprojects {
                 targetCompatibility = JavaVersion.VERSION_21
             }
             testOptions {
-                targetSdk = 36
                 unitTests.isIncludeAndroidResources = true
             }
             lint {
@@ -38,6 +40,11 @@ subprojects {
             }
         }
     }
+    pluginManager.withPlugin("com.android.library", android)
+    pluginManager.withPlugin("com.android.library") {
+        extensions.configure<LibraryExtension> { testOptions.targetSdk = 36 }
+    }
+    pluginManager.withPlugin("com.android.application", android)
     plugins.withId("org.jetbrains.kotlin.android") {
         extensions.configure<KotlinAndroidProjectExtension> {
             jvmToolchain(21)

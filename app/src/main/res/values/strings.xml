@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mai testi che dichiarino o lascino intendere una protezione (RFC-005 §12, AND-022). -->
+<resources>
+    <string name="app_name">Nido (sperimentale)</string>
+    <string name="banner">Sperimentale: non usare come protezione.</string>
+    <string name="banner_simulation">Dispositivi simulati: nessun sensore reale. Nido non emette ancora alcun allarme sonoro.</string>
+
+    <string name="section_incident">Rischio</string>
+    <string name="section_sensor">Sensore simulato</string>
+    <string name="section_health">Stato del monitoraggio</string>
+
+    <string name="incident_none">Nessun rischio aperto registrato.</string>
+    <string name="incident_unknown">Stato non ancora letto.</string>
+    <string name="incident_separation">Il telefono non rileva più il seggiolino, che risultava occupato. Verifica subito il bambino.</string>
+    <string name="incident_hardware">Il dispositivo segnala un allarme. Verifica subito il seggiolino.</string>
+    <string name="incident_degraded">Monitoraggio interrotto o limitato. Verifica il seggiolino.</string>
+    <string name="incident_battery">Batteria del dispositivo scarica.</string>
+    <string name="incident_path">Gli avvisi di Nido non arrivano: non farci affidamento.</string>
+
+    <string name="sensor_occupied">Seduta occupata secondo il sensore.</string>
+    <string name="sensor_empty">Seduta vuota secondo il sensore.</string>
+    <string name="sensor_unknown">Stato della seduta non disponibile.</string>
+
+    <string name="readiness_not_configured">Nessun dispositivo associato.</string>
+    <string name="readiness_setup">Configurazione da completare.</string>
+    <string name="readiness_unavailable">Monitoraggio non operativo.</string>
+    <string name="readiness_degraded">Monitoraggio con limitazioni.</string>
+    <string name="readiness_experimental">Monitoraggio sperimentale: non usare come protezione.</string>
+    <string name="readiness_ready">Monitoraggio pronto.</string>
+    <string name="readiness_active">Monitoraggio attivo.</string>
+
+    <string name="blocker_bluetooth_off">Bluetooth spento.</string>
+    <string name="blocker_bluetooth_permission">Autorizzazione Bluetooth mancante.</string>
+    <string name="blocker_location">Servizi di localizzazione spenti.</string>
+    <string name="blocker_notifications">Notifiche non consentite.</string>
+    <string name="blocker_critical_channel">Canale degli allarmi disattivato.</string>
+    <string name="blocker_secondary_channel">Canale degli avvisi o delle sessioni disattivato.</string>
+    <string name="blocker_exact_alarm">Allarmi esatti non consentiti: le scadenze possono slittare.</string>
+    <string name="blocker_background">Il sistema limita Nido in background.</string>
+    <string name="blocker_battery_optimization">Ottimizzazione della batteria attiva.</string>
+    <string name="blocker_unused_app">Android può sospendere Nido se non la apri per mesi.</string>
+    <string name="blocker_alert_test">Test d\'avviso non superato.</string>
+    <string name="blocker_volume">Volume degli allarmi a zero.</string>
+    <string name="blocker_phone_battery">Batteria del telefono scarica.</string>
+    <string name="blocker_not_associated">Dispositivo da associare o da confermare.</string>
+    <string name="blocker_stale">Letture del sensore non aggiornate.</string>
+    <string name="blocker_firmware">Firmware del dispositivo non letto o non supportato.</string>
+    <string name="blocker_full_screen">Avvisi a schermo intero non consentiti.</string>
+    <string name="blocker_travel">Contesto di viaggio non disponibile.</string>
+    <string name="blocker_process">Nido è rimasta chiusa per un periodo.</string>
+
+    <string name="action_permissions">Concedi le autorizzazioni</string>
+    <string name="action_associate">Associa un dispositivo simulato</string>
+    <string name="confirm_hint">Per confermare l\'associazione posa e poi togli il carico di prova.</string>
+    <string name="action_load">Posa il carico</string>
+    <string name="action_unload">Togli il carico</string>
+    <string name="action_away">Allontana il telefono</string>
+    <string name="action_back">Riavvicina il telefono</string>
+    <string name="action_enable">Abilita il monitoraggio</string>
+    <string name="action_disable">Disabilita il monitoraggio</string>
+    <string name="disable_review">C\'è una sessione o un rischio aperto. Verifica il seggiolino prima di disabilitare.</string>
+    <string name="action_disable_confirm">Ho verificato, disabilita</string>
+    <string name="enable_rejected">Monitoraggio non abilitato. Risolvi prima i problemi elencati.</string>
+    <string name="command_failed">Operazione non riuscita. Riprova.</string>
+</resources>

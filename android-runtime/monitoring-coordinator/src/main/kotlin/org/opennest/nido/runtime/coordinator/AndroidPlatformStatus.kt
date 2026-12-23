@@ -37,6 +37,8 @@ object NotificationChannelIds {
 class AndroidPlatformStatus(
     context: Context,
     private val alertTestPassed: () -> Boolean = { false },
+    /** Il sistema ha rifiutato il servizio in foreground (AND-T15): senza, il processo può fermarsi in ogni momento. */
+    private val serviceDenied: () -> Boolean = { false },
 ) : PlatformStatus {
     private val context = context.applicationContext
     private val mutableBlockers = MutableStateFlow(read())
@@ -92,7 +94,10 @@ class AndroidPlatformStatus(
         }
 
         check(service(AlarmManager::class.java).canScheduleExactAlarms(), RuntimeBlocker.EXACT_ALARM_PERMISSION_MISSING)
-        check(!service(ActivityManager::class.java).isBackgroundRestricted, RuntimeBlocker.BACKGROUND_RESTRICTED)
+        check(
+            !service(ActivityManager::class.java).isBackgroundRestricted && !serviceDenied(),
+            RuntimeBlocker.BACKGROUND_RESTRICTED,
+        )
         check(
             service(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
             RuntimeBlocker.BATTERY_OPTIMIZATION_ACTIVE,

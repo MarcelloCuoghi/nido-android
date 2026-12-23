@@ -40,7 +40,3 @@ Questi casi non hanno un `RuntimeBlocker`: l'interfaccia deve ricavare il motivo
 - Non c'è ancora la rimozione di un dispositivo. L'associazione CDM e le versioni degli adattatori si salvano da M2.
 - Le attese tra i tentativi usano `delay`, che si ferma con il telefono in sospensione: si rivede in M3.
 - L'avviso di ripresa di AND-016 richiede la consegna degli allarmi (M4).
-
-## Prossimi passi di M1
-
-`MonitoringService` (AND-T15), app minima con trasporto finto, canali di notifica e `data_extraction_rules` (AND-T39), log senza dati personali (AND-T40).
