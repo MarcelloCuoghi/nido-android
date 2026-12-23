@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sonda di viaggio</string>
+    <string name="about">Strumento di sviluppo di Nido. Confronta due modi di capire se il telefono è in auto. Salva solo totali e ritardi: mai posizione, velocità, orari o sequenza degli spostamenti.\n\nNon toccare il telefono alla guida: indica che cosa fai prima di partire e dopo aver parcheggiato, oppure fallo fare a un passeggero.</string>
+    <string name="start">Avvia la prova</string>
+    <string name="stop">Termina la prova</string>
+    <string name="vehicle">Ora: in auto</string>
+    <string name="foot">Ora: a piedi</string>
+    <string name="other">Ora: bici o mezzo pubblico</string>
+    <string name="still">Ora: fermo, fuori dall\'auto</string>
+    <string name="permissions_missing">Per la prova servono i permessi per l\'attività fisica e la posizione precisa.</string>
+    <string name="start_refused">Android non ha permesso di avviare la prova.</string>
+    <string name="notification_text">Prova in corso</string>
+</resources>
