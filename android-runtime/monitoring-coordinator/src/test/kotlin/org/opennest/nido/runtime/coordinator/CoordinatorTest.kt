@@ -224,7 +224,7 @@ class CoordinatorTest {
                 delay(10)
             }
         }
-        assertEquals(ProtectionReadiness.DEGRADED, run.untilHealth { it.readiness != ProtectionReadiness.EXPERIMENTAL_ACTIVE }.readiness)
+        run.untilHealth { it.readiness == ProtectionReadiness.DEGRADED }
         val before = transport.connections
         transport.setInRange(id, true)
         eventually { transport.connections > before }
@@ -273,14 +273,15 @@ class CoordinatorTest {
         assertEquals(ProtectionReadiness.UNAVAILABLE, health.readiness)
         run.until { it.assessments[id]?.monitoringClass == MonitoringClass.RESEARCH_ONLY }
         assertNull(run.runtime.health.value.lastSensorObservationAt)
-        assertFalse(config.devices.getValue(id).firmwareSupported)
+        // Il salvataggio segue l'engine: si aspetta.
+        eventually { !config.devices.getValue(id).firmwareSupported }
 
         // Alla connessione successiva il firmware si rilegge.
         device.info = FirmwareInfo(pad.model, "sim-hw-1", "sim-fw-1")
         transport.setInRange(id, false)
         transport.setInRange(id, true)
         run.until { id in it.sessions }
-        assertTrue(config.devices.getValue(id).firmwareSupported)
+        eventually { config.devices.getValue(id).firmwareSupported }
     }
 
     @Test
