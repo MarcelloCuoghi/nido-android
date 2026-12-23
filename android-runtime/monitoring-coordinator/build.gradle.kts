@@ -13,7 +13,7 @@ dependencies {
     api(project(":android-runtime:recovery"))
     implementation(libs.kotlinx.coroutines.android)
 
-    testImplementation("opennest-core.adapters:simulator")
+    testImplementation(project(":android-runtime:simulated-transport"))
     testImplementation("opennest-core:test-fixtures")
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)

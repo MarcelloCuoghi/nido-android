@@ -13,6 +13,7 @@ App Android **Nido** e runtime di monitoraggio Android per OpenNest (RFC-005).
 | `android-runtime/companion-association/` | `CompanionDeviceManager`, eventi di presenza, `CompanionDeviceService`, fuori dal percorso d'allarme (AND-020); la scansione con `PendingIntent` è solo un segnale ausiliario (§4) |
 | `android-runtime/ble-transport/` | Implementazione di `GattLink`: GATT, coda operazioni, `connectionId`, sottoscrizioni, riconnessione persistente, vitalità del collegamento e stato dell'adattatore Bluetooth (§7, AND-017…019) |
 | `android-runtime/foreground-service/` | `MonitoringService` di tipo `connectedDevice`, `WakeDeadlineScheduler` (§5, §8.1) |
+| `android-runtime/simulated-transport/` | Trasporto finto per M1 e per i test: dispositivi simulati, nessuna radio (§15) |
 | `android-runtime/recovery/` | Boot, aggiornamento, cronologia di uscita e `RecoveryGap`, `RoomStateStore`, Direct Boot in valutazione (§8.2, §8.3, §10) |
 | `android-runtime/notification-delivery/` | Canali `nido.monitoring`/`session`/`warning`/`critical`, audio `USAGE_ALARM` e vibrazione con conteggio per incidente, `PlatformAlarmDelivery`, test d'avviso (§9) |
 | `android-runtime/diagnostics/` | Snapshot di salute, stato dell'ibernazione, esportazione redatta dei log (§10, §12) |
@@ -35,7 +36,11 @@ Servono un JDK 21, l'Android SDK (`local.properties` con `sdk.dir`, oppure `ANDR
 ./gradlew check
 ```
 
-`minSdk` 31, `compileSdk` 36 (RFC-005 §3.2). Per ora il build contiene `android-runtime/recovery` e `android-runtime/monitoring-coordinator`: gli altri moduli entrano in `settings.gradle.kts` quando hanno codice. Non esiste ancora un'app installabile.
+`minSdk` 31, `compileSdk` 36 (RFC-005 §3.2). `targetSdk` 36. Gli altri moduli entrano in `settings.gradle.kts` quando hanno codice.
+
+`./gradlew :app:assembleDebug` produce l'app della milestone M1: funziona **solo con dispositivi simulati**, non emette alcun allarme e non va usata come protezione.
+
+Il carattere incluso, Atkinson Hyperlegible Next, ha licenza SIL Open Font License 1.1 (`app/src/main/assets/licenses/`).
 
 ## Contribuire
 

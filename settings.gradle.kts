@@ -22,3 +22,6 @@ includeBuild("../opennest-core")
 // Un modulo entra nel build quando contiene codice.
 include(":android-runtime:recovery")
 include(":android-runtime:monitoring-coordinator")
+include(":android-runtime:foreground-service")
+include(":android-runtime:simulated-transport")
+include(":app")

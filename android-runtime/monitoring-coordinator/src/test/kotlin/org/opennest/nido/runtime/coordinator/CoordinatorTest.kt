@@ -46,6 +46,7 @@ import org.opennest.core.engine.EngineSnapshot
 import org.opennest.core.engine.LoadResult
 import org.opennest.core.engine.OpenNestEngine
 import org.opennest.core.safety.ProfilePolicy
+import org.opennest.nido.runtime.simulated.SimulatedTransport
 import org.opennest.testfixtures.FixedWallClock
 import org.opennest.testfixtures.InMemoryStateStore
 import org.opennest.testfixtures.RecordingDelivery
@@ -63,7 +64,7 @@ class CoordinatorTest {
     private val store = InMemoryStateStore()
     private val config = FakeConfig()
     private val platform = FakePlatform()
-    private val transport = FakeTransport()
+    private val transport = SimulatedTransport()
     private val simulator: DeviceAdapter = SimulatorAdapter(listOf(pad), readIntervalMs = 100)
     private val scopes = mutableListOf<CoroutineScope>()
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nido_channel_monitoring">Stato del monitoraggio</string>
+    <string name="nido_channel_session">Avvio della sessione</string>
+    <string name="nido_channel_warning">Avvisi</string>
+    <string name="nido_channel_critical">Allarmi</string>
+    <string name="nido_notification_title">Nido, sperimentale: non usare come protezione</string>
+    <string name="nido_notification_incident">Rischio aperto: verifica subito il seggiolino.</string>
+    <string name="nido_notification_unavailable">Monitoraggio non operativo. Apri Nido per i dettagli.</string>
+    <string name="nido_notification_degraded">Monitoraggio con limitazioni. Apri Nido per i dettagli.</string>
+    <string name="nido_notification_running">Monitoraggio sperimentale in corso.</string>
+</resources>
