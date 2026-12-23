@@ -28,6 +28,7 @@ Dipende da `opennest-core` (composite build `includeBuild("../opennest-core")`).
 - **Scenari ADB** in `tools/adb/`: standby, terminazione del processo, revoca dei permessi (matrice AND-T01…47).
 - **Periferica di prova** in `tools/test-peripheral/`: app di sviluppo che fa apparire un secondo telefono come dispositivo BLE generico, per le misure di M2.
 - **Sonda di presenza** in `tools/presence-probe/`: registra quando Android segnala la periferica e se il servizio parte dal background.
+- **Sonda di viaggio** in `tools/travel-probe/`: confronta le sorgenti del contesto di viaggio e salva solo totali. Usa Google Play services, che Nido non contiene.
 - Le prove su telefoni reali usano solo carichi rappresentativi, mai un bambino, e mai un dispositivo usato come protezione reale (AND-013). I risultati vanno in `opennest-specs/docs/validation/results/`, nel formato di RFC-006 §10.
 
 ## Build
