@@ -5,6 +5,7 @@
     <string name="associate">1. Associa la periferica</string>
     <string name="bond">2. Accoppia i telefoni</string>
     <string name="observe">3. Avvia la misura</string>
+    <string name="continuous">Servizio continuo</string>
     <string name="stop">Ferma il servizio</string>
     <string name="forget">Dimentica tutto</string>
     <string name="notification_text">Misura in corso</string>

@@ -53,6 +53,7 @@ class MainActivity : Activity() {
         button(R.string.associate, ::associate)
         button(R.string.bond, ::bond)
         button(R.string.observe, ::observe)
+        button(R.string.continuous) { ProbeService.start(this, continuous = true) }
         button(R.string.stop) { stopService(Intent(this, ProbeService::class.java)) }
         button(R.string.forget, ::forget)
         column.addView(history)
@@ -63,6 +64,20 @@ class MainActivity : Activity() {
         showHistory()
         val missing = listOf(BLUETOOTH_CONNECT, POST_NOTIFICATIONS).filter { checkSelfPermission(it) != PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+        if (savedInstanceState == null) obey(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        obey(intent)
+    }
+
+    /** Comandi da adb (README). */
+    private fun obey(intent: Intent) {
+        when (intent.getStringExtra(EXTRA_DO)) {
+            "continuous" -> ProbeService.start(this, continuous = true)
+            "stop" -> stopService(Intent(this, ProbeService::class.java))
+        }
     }
 
     override fun onDestroy() {
@@ -127,8 +142,10 @@ class MainActivity : Activity() {
         events.add("FORGOTTEN")
     }
 
-    private companion object {
+    companion object {
+        const val EXTRA_DO = "do"
+
         /** Servizio annunciato da `tools/test-peripheral`. */
-        val TEST_SERVICE: UUID = UUID.fromString("520c582f-1633-449b-bc40-aef97d8633b1")
+        private val TEST_SERVICE: UUID = UUID.fromString("520c582f-1633-449b-bc40-aef97d8633b1")
     }
 }
