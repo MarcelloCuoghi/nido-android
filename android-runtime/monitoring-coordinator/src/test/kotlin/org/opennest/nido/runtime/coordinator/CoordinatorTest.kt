@@ -352,8 +352,8 @@ class CoordinatorTest {
 
         assertEquals(DisableResult.Disabled, run.runtime.disableMonitoring(id, riskReviewConfirmed = true))
         assertFalse(config.devices.getValue(id).monitoringEnabled)
-        eventually { kinds().last() == "Platform.LinkChanged" } // dopo il `Configure` (RFC-007 §4.3)
-        assertTrue(kinds().lastIndexOf("Configure") < kinds().lastIndexOf("Platform.LinkChanged"))
+        // Il collegamento si chiude dopo il `Configure` (RFC-007 §4.3); le ricevute degli avvisi arrivano in qualunque momento.
+        eventually { kinds().count { it == "Configure" } == 2 && "Platform.LinkChanged" in kinds().takeLastWhile { it != "Configure" } }
         assertTrue(run.engine.snapshot.value.openIncidents.isEmpty())
         assertEquals(ProtectionReadiness.SETUP_REQUIRED, run.untilHealth { it.monitoredDeviceIds.isEmpty() }.readiness)
     }
@@ -366,7 +366,7 @@ class CoordinatorTest {
         val failure = runCatching { run.runtime.disableMonitoring(id, riskReviewConfirmed = true) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
         run.until { it.assessments[id]?.reasons?.contains(ReasonCode.MONITORING_DISABLED) == false }
-        assertEquals(setOf(id), run.runtime.health.value.monitoredDeviceIds)
+        run.untilHealth { it.monitoredDeviceIds == setOf(id) }
     }
 
     private companion object {
