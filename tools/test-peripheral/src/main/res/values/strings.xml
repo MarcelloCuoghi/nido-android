@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Periferica di prova</string>
+    <string name="about">Strumento di sviluppo di Nido. Fa apparire questo telefono come un dispositivo Bluetooth generico: non è un seggiolino e non rileva nulla. Trasmette solo con questa schermata aperta.</string>
+    <string name="turn_on">Accendi</string>
+    <string name="turn_off">Spegni</string>
+    <string name="state_off">Spenta</string>
+    <string name="state_starting">Avvio in corso</string>
+    <string name="state_on">Trasmette</string>
+    <string name="failed_bluetooth_off">Non trasmette: il Bluetooth è spento</string>
+    <string name="failed_unsupported">Non trasmette: questo telefono non può farlo</string>
+    <string name="failed_permission">Non trasmette: manca il permesso «Dispositivi nelle vicinanze»</string>
+    <string name="failed_radio">Non trasmette: errore Bluetooth %1$d</string>
+</resources>

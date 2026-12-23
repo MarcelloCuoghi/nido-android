@@ -26,6 +26,7 @@ Dipende da `opennest-core` (composite build `includeBuild("../opennest-core")`).
 - **Test unitari** in `<modulo>/src/test/kotlin` (JVM, Robolectric dove serve).
 - **Test strumentali** in `<modulo>/src/androidTest/kotlin`: permessi, canali di notifica, Room, ciclo di vita del servizio.
 - **Scenari ADB** in `tools/adb/`: standby, terminazione del processo, revoca dei permessi (matrice AND-T01…47).
+- **Periferica di prova** in `tools/test-peripheral/`: app di sviluppo che fa apparire un secondo telefono come dispositivo BLE generico, per le misure di M2.
 - Le prove su telefoni reali usano solo carichi rappresentativi, mai un bambino, e mai un dispositivo usato come protezione reale (AND-013). I risultati vanno in `opennest-specs/docs/validation/results/`, nel formato di RFC-006 §10.
 
 ## Build
