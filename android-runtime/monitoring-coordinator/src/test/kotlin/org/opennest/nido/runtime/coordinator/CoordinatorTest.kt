@@ -194,7 +194,8 @@ class CoordinatorTest {
     fun `AND-022 a session with a simulated device is only experimental`() = test {
         val run = Run()
         val id = run.inSession()
-        val health = run.untilHealth { it.readiness == ProtectionReadiness.EXPERIMENTAL_ACTIVE }
+        // Engine e configurazione arrivano in parallelo: si aspettano entrambi.
+        val health = run.untilHealth { it.readiness == ProtectionReadiness.EXPERIMENTAL_ACTIVE && it.lastSensorObservationAt != null }
         assertEquals(setOf(id), health.monitoredDeviceIds)
         assertEquals(clock.now(), health.lastSensorObservationAt)
         assertTrue(store.audit.flatMap { it.safety }.all { it.rejected == null })
