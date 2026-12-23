@@ -1,6 +1,6 @@
 # Kotlin, coroutines e Gradle come in opennest-core: i due build girano insieme.
 [versions]
-agp = "8.13.2"
+agp = "9.5.3"
 kotlin = "2.0.21"
 ksp = "2.0.21-1.0.28"
 coroutines = "1.9.0"
