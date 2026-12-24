@@ -149,6 +149,20 @@ class BleTransportTest {
     }
 
     @Test
+    fun `an unknown profile is reported and an error leaves nothing open`() = runTest {
+        driver.onOpen = { it.events.onConnection(true, STATUS_OK) }
+        transport(profile = null).connect(id).close()
+        assertTrue(RuntimeDiagnostic.LivenessUnverified(null) in diagnostics)
+
+        val broken = BleTransport(
+            backgroundScope, driver, BleTransportPolicy(5_000, 30_000, 2, 60_000, 900_000), { error("profilo") },
+            sessions, { testScheduler.currentTime }, {},
+        )
+        assertTrue(runCatching { broken.connect(id) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(driver.clients.all { it.closed == 1 })
+    }
+
+    @Test
     fun `a missing probe is reported`() = runTest {
         val profile = profile(UpdateMode.ON_CHANGE, null)
         assertEquals(emptyList<String>(), probesOf(profile))

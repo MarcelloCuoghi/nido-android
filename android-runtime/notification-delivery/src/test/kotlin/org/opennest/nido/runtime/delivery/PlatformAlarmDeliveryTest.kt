@@ -286,6 +286,8 @@ class PlatformAlarmDeliveryTest {
     fun `every alarm renews its vibration and leaves nothing behind`() {
         repeat(2) { round ->
             send(intent(VIBRATION, incident = "i$round"))
+            send(intent(VIBRATION, incident = "other$round")) // non raddoppia il rinnovo
+            send(intent(VIBRATION, IntentKind.ALERT_STOP, incident = "other$round", seq = 2))
             assertEquals(1, screenReceivers())
             screenOff()
             scope.advanceTimeBy(AlarmVibration.AFTER_SCREEN_OFF_MS + 1)

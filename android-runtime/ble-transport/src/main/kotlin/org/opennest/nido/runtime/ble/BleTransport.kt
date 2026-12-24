@@ -111,6 +111,7 @@ class BleTransport(
 
     override suspend fun connect(deviceId: DeviceId): LinkConnection {
         val direct = (directFailures[deviceId] ?: 0) < policy.directAttempts
+        val profile = profileOf(deviceId) // prima di aprire: se lancia non resta nulla di aperto
         val session = GattSession(scope, policy.operationTimeoutMs, diagnostics)
         try {
             session.opened(driver.open(deviceId, autoConnect = !direct, session))
@@ -127,16 +128,15 @@ class BleTransport(
             throw e
         }
         directFailures.remove(deviceId)
-        livenessProbeOf(deviceId)?.let { watch(deviceId, session, it) }
+        livenessProbeOf(profile)?.let { watch(deviceId, session, it) }
         return session
     }
 
     /** Solo per `ON_CHANGE`: gli altri modi di aggiornamento provano già da soli che la periferica risponde (RFC-005 §7.4). */
-    private fun livenessProbeOf(deviceId: DeviceId): CharacteristicRef? {
-        val profile = profileOf(deviceId) ?: return null
-        if (profile.capabilities[profile.primarySignal]?.semantics?.updateMode != UpdateMode.ON_CHANGE) return null
-        val probe = profile.transportRequirements.livenessProbe
-        if (probe == null) report(RuntimeDiagnostic.LivenessUnverified(profile.profileId))
+    private fun livenessProbeOf(profile: DeviceProfile?): CharacteristicRef? {
+        if (profile != null && profile.capabilities[profile.primarySignal]?.semantics?.updateMode != UpdateMode.ON_CHANGE) return null
+        val probe = profile?.transportRequirements?.livenessProbe
+        if (probe == null) report(RuntimeDiagnostic.LivenessUnverified(profile?.profileId))
         return probe
     }
 }
