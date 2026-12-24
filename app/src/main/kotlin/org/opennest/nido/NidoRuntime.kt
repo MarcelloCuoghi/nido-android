@@ -42,7 +42,8 @@ import org.opennest.nido.runtime.service.MissingAlertDelivery
 import org.opennest.nido.runtime.service.MonitoringHost
 import org.opennest.nido.runtime.service.MonitoringHostProvider
 import org.opennest.nido.runtime.service.MonitoringService
-import org.opennest.nido.runtime.service.ProcessDeadlineScheduler
+import org.opennest.nido.runtime.service.TimedWakeLock
+import org.opennest.nido.runtime.service.WakeDeadlineScheduler
 import org.opennest.nido.runtime.service.createNotificationChannels
 import org.opennest.nido.runtime.simulated.SimulatedTransport
 import java.util.UUID
@@ -76,6 +77,8 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     private val scope = CoroutineScope(Job() + Dispatchers.Default)
     private val transport = SimulatedTransport()
     private val serviceDenied = AtomicBoolean(false)
+    private val processing = TimedWakeLock(context, "nido:deadline", ::log)
+    private val deadlines = CompletableDeferred<WakeDeadlineScheduler>()
     private val platform = CompletableDeferred<AndroidPlatformStatus>()
     private val coordinator = CompletableDeferred<MonitoringCoordinator>()
     private val engineHost = CompletableDeferred<OpenNestEngine>()
@@ -101,8 +104,9 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
         val process = withContext(Dispatchers.IO) { ProcessHistory(context).begin() }
         val clock = AndroidMonotonicClock(process.boot)
         val status = AndroidPlatformStatus(context, serviceDenied = serviceDenied::get)
+        val scheduler = WakeDeadlineScheduler(context, scope, clock, processing, WAKE_MARGIN_MS, PROCESSING_MS, ::log)
         val host = OpenNestEngine(
-            scope, clock, AndroidWallClock, ProcessDeadlineScheduler(scope, clock), RoomStateStore(context), MissingAlertDelivery,
+            scope, clock, AndroidWallClock, scheduler, RoomStateStore(context), MissingAlertDelivery,
             SimulationPolicy.safety, SimulationPolicy.alarm,
             AuditIdentity(UUID.randomUUID().toString(), context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"),
             diagnostics = { log(it) },
@@ -121,6 +125,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
             }
         }
         platform.complete(status)
+        deadlines.complete(scheduler)
         runtime.start(process.previous)
         engineHost.complete(host)
         coordinator.complete(runtime)
@@ -136,6 +141,12 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     override fun onServiceStart(denied: Boolean, reason: String?) {
         if (denied) log("ServiceDenied($reason)")
         if (serviceDenied.getAndSet(denied) != denied) scope.launch { platform.await().refresh() }
+    }
+
+    /** In un processo appena avviato la scadenza la recupera il ripristino dell'engine: basta restare svegli. */
+    override fun onDeadlineAlarm() {
+        processing.hold(PROCESSING_MS)
+        scope.launch { deadlines.await().onAlarm() }
     }
 
     /** L'app è visibile: è il momento ammesso per riprovare ad avviare il servizio (RFC-005 §4.5). */
@@ -211,5 +222,9 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
 
     private companion object {
         const val TAG = "Nido"
+
+        // Valori di simulazione, da misurare (AND-T25).
+        const val WAKE_MARGIN_MS = 5_000L
+        const val PROCESSING_MS = 10_000L
     }
 }

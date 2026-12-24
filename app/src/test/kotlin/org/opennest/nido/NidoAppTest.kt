@@ -23,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
 import java.time.Duration
 
@@ -51,6 +52,14 @@ class NidoAppTest {
         waitFor { runtime.enable(id).join() }
         assertEquals(null, runtime.notice.value)
         return id
+    }
+
+    /** Il sistema tiene sveglia la CPU solo durante `onReceive`: il lock serve prima di ritornare. */
+    @Test
+    fun `alarm wake`() {
+        ShadowPowerManager.clearWakeLocks()
+        app.monitoringHost.onDeadlineAlarm()
+        assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
     }
 
     @Test

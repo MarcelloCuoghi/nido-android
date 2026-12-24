@@ -51,6 +51,12 @@ class HostApplication : Application(), MonitoringHostProvider, MonitoringHost {
     override val engine = MutableStateFlow(running)
     val starts = mutableListOf<Pair<Boolean, String?>>()
 
+    var alarms = 0
+
+    override fun onDeadlineAlarm() {
+        alarms++
+    }
+
     override fun onServiceStart(denied: Boolean, reason: String?) {
         starts += denied to reason
     }

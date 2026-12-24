@@ -2,6 +2,7 @@ package org.opennest.nido.runtime.coordinator
 
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.StateFlow
+import org.opennest.core.api.DeadlineUrgency
 import org.opennest.core.api.DeviceId
 import org.opennest.core.api.GattLink
 import org.opennest.core.api.IncidentId
@@ -97,6 +98,16 @@ sealed interface RuntimeDiagnostic {
 
     /** Il sistema ha lanciato un'eccezione invece di avviare l'operazione. */
     data class GattOperationFailed(val exceptionType: String) : RuntimeDiagnostic
+
+    /**
+     * Scadenza consegnata all'engine con [latenessMs] di ritardo. Non comprende l'elaborazione del `Tick`, quindi è una
+     * parte di `DeadlineLateness` (RFC-006 §8.4). [byAlarm]: l'ha consegnata l'allarme di sistema, non il timer.
+     */
+    data class DeadlineFired(val urgency: DeadlineUrgency, val latenessMs: Long, val byAlarm: Boolean) : RuntimeDiagnostic
+
+    data class DeadlineAlarmFailed(val exceptionType: String) : RuntimeDiagnostic
+
+    data class WakeLockFailed(val exceptionType: String) : RuntimeDiagnostic
 
     data class AdapterFailed(val exceptionType: String) : RuntimeDiagnostic
 

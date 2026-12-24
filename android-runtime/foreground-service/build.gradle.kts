@@ -11,6 +11,7 @@ dependencies {
     api(project(":android-runtime:monitoring-coordinator"))
     implementation(libs.kotlinx.coroutines.android)
 
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
