@@ -97,12 +97,13 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
     }
 
     /**
-     * Un allarme ha avviato il processo ed è già consumato: se il processo termina prima che l'engine ripianifichi, la
-     * scadenza andrebbe persa. Non fa nulla se lo scheduler ha già deciso.
+     * Un allarme ha svegliato il processo. Se era quello delle scadenze ([deadline]) è già consumato: se il processo
+     * termina prima che l'engine ripianifichi, la scadenza andrebbe persa. Se era quello della prova di vitalità, la
+     * scadenza può essere ancora impostata e la riserva la ritarderebbe. Non fa nulla se lo scheduler ha già deciso.
      */
     @Synchronized
-    fun armFallback(delayMs: Long) {
-        if (!used) arm(delayMs, canBeExact())
+    fun armFallback(deadline: Boolean, delayMs: Long) {
+        if (deadline && !used) arm(delayMs, canBeExact())
     }
 
     private fun guarded(block: () -> Unit): Boolean = try {
@@ -264,7 +265,8 @@ class WakeDeadlineScheduler(
 }
 
 /**
- * Riceve gli allarmi delle scadenze e della prova di vitalità. Il sistema tiene sveglia la CPU solo durante `onReceive`: l'host prende il proprio
+ * Riceve gli allarmi delle scadenze e della prova di vitalità.
+ * Il sistema tiene sveglia la CPU solo durante `onReceive`: l'host prende il proprio
  * wake lock prima di ritornare. `goAsync` tiene il processo tra quelli da non terminare finché l'host non ha finito.
  */
 class DeadlineAlarmReceiver : BroadcastReceiver() {

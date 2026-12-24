@@ -37,6 +37,7 @@ Consegna degli allarmi (audio, vibrazione, notifiche), test d'avviso, ripartenza
 - **Quota in Doze.** Anche nelle finestre critiche si imposta un allarme: se scatta insieme al timer consuma quota. Da misurare (AND-T25).
 - **Viaggi lunghi.** Con una perdita in viaggio le finestre critiche si susseguono: il wake lock può durare quanto il viaggio (soglia di Play: 2 h in 24 h).
 - **Valori.** Margine di 5 s, elaborazione di 20 s e riserva di 150 s sono di simulazione. In AOSP un allarme a meno di 5 s viene spostato a 5 s: sotto quella soglia conta solo il wake lock.
+- **Permesso di allarme esatto revocato in sessione.** Android termina il processo e toglie la scadenza esatta. Se poi l'allarme della prova di vitalità avvia il processo e questo termina di nuovo prima del ripristino, nessun allarme lo riavvia. Caso raro, da riprendere in M5 con la ripartenza del servizio.
 - **`goAsync`** non è coperto da un test: Robolectric non termina i processi.
 
 ## Misure da fare

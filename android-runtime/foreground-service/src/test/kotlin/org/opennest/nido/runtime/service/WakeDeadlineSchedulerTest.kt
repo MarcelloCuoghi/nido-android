@@ -228,18 +228,25 @@ class WakeDeadlineSchedulerTest {
     }
 
     @Test
+    fun `a process started by the liveness alarm keeps the deadline of the previous one`() {
+        DeadlineAlarm(app, diagnostics::add).set(10_000, exact = true) // processo precedente
+        DeadlineAlarm(app, diagnostics::add).armFallback(deadline = false, FALLBACK)
+        assertEquals(after(10_000).elapsedMs, alarm().triggerAtMs)
+    }
+
+    @Test
     fun `the fallback alarm never replaces a decision of the scheduler`() {
         val alarm = DeadlineAlarm(app, diagnostics::add)
-        alarm.armFallback(5_000)
+        alarm.armFallback(deadline = true, 5_000)
         assertEquals(after(5_000).elapsedMs, alarm().triggerAtMs)
         alarms.fireAlarm(alarm()) // consumato senza che l'avvio sia finito: se ne imposta un altro
-        alarm.armFallback(5_000)
+        alarm.armFallback(deadline = true, 5_000)
         assertEquals(after(5_000).elapsedMs, alarm().triggerAtMs)
         alarm.set(60_000, exact = true)
-        alarm.armFallback(5_000)
+        alarm.armFallback(deadline = true, 5_000)
         assertEquals(after(60_000).elapsedMs, alarm().triggerAtMs)
         alarm.cancel()
-        alarm.armFallback(5_000)
+        alarm.armFallback(deadline = true, 5_000)
         assertTrue(alarms.scheduledAlarms.isEmpty())
     }
 
