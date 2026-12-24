@@ -30,8 +30,8 @@ object NotificationChannelIds {
 /**
  * Stato del telefono (RFC-005 §6). Una sola istanza per processo: gli ascoltatori restano registrati per tutta la sua vita.
  *
- * Alcuni controlli hanno un esito fisso finché manca la parte che li risolve: il test d'avviso ([alertTestPassed], M4) e
- * il contesto di viaggio (M2). La batteria del telefono non si controlla: la soglia si fissa in M5 (§8.4). I servizi di
+ * Il contesto di viaggio ha un esito fisso finché manca la parte che lo risolve (M2). L'esito del test d'avviso arriva da
+ * [alertTestPassed]: quando cambia si chiama [refresh]. La batteria del telefono non si controlla: la soglia si fissa in M5 (§8.4). I servizi di
  * localizzazione contano solo durante l'associazione CDM (M2).
  */
 class AndroidPlatformStatus(

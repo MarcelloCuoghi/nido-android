@@ -24,6 +24,7 @@ import org.opennest.core.alarm.IncidentLifecycle
 import org.opennest.core.alarm.RiskFamily
 import org.opennest.core.api.AlarmLevel
 import org.opennest.core.api.BootSessionId
+import org.opennest.core.api.DeliveryChannel
 import org.opennest.core.api.DeviceId
 import org.opennest.core.api.IncidentId
 import org.opennest.core.api.MonotonicInstant
@@ -67,6 +68,9 @@ class NidoScreenTest {
             acknowledge = { calls += "ack ${it.value}" },
             confirmPhysicalCheck = { calls += "attest ${it.value}" },
             disable = { _, reviewed -> calls += "disable $reviewed" },
+            startAlertTest = { calls += "test" },
+            answerAlertTest = { calls += "heard ${it.map(DeliveryChannel::name).sorted()}" },
+            resolve = { calls += "resolve $it" },
         )
         compose.runOnUiThread { compose.activity.setContent { NidoScreen(state, actions) } }
     }
@@ -154,6 +158,46 @@ class NidoScreenTest {
         tab(R.string.tab_status)
         shown(R.string.incident_unknown)
         missing(R.string.incident_none)
+    }
+
+    @Test
+    fun `AND-T21 the test starts only without monitoring`() {
+        state = state.copy(health = health(blockers = setOf(RuntimeBlocker.ALERT_TEST_NOT_PASSED)))
+        shown(R.string.row_alert_untested)
+        tab(R.string.tab_setup)
+        click(R.string.action_test)
+        shown(R.string.test_needs_no_monitoring)
+        missing(R.string.action_test_start)
+        val free = health().copy(monitoredDeviceIds = emptySet())
+        state = state.copy(health = free.copy(blockers = setOf(RuntimeBlocker.EXACT_ALARM_PERMISSION_MISSING)))
+        click(R.string.action_fix)
+        state = state.copy(health = free)
+        click(R.string.action_test_start)
+        assertEquals(listOf("resolve EXACT_ALARM_PERMISSION_MISSING", "test"), calls)
+        state = state.copy(alertTest = AlertTestState.Done(AlertTestReport(refused = setOf(DeliveryChannel.LOCAL_AUDIO))))
+        shown(R.string.test_failed_title)
+        shown(R.string.test_refused)
+        missing(R.string.test_passed_title)
+        click(R.string.action_close)
+        tab(R.string.tab_status)
+        shown(R.string.row_alert_tested)
+    }
+
+    /** Le domande si aprono da sole, ma mai sopra un rischio critico. Senza le tre risposte non si conferma. */
+    @Test
+    fun `AND-T21 one question for each channel`() {
+        state = state.copy(alertTest = AlertTestState.Asking(emptySet()))
+        shown(R.string.test_ask_title)
+        fun answer(id: Int, question: Int) = compose.onAllNodesWithText(text(id))[question].performScrollTo().performClick()
+        answer(R.string.answer_yes, 0)
+        answer(R.string.answer_no, 1)
+        missing(R.string.action_test_answer)
+        answer(R.string.answer_yes, 2)
+        click(R.string.action_test_answer)
+        assertEquals(listOf("heard [LOCAL_AUDIO, SYSTEM_NOTIFICATION]"), calls)
+        state = ui(incident()).copy(alertTest = AlertTestState.Asking(emptySet()))
+        shown(R.string.critical_title)
+        missing(R.string.test_ask_title)
     }
 
     @Test

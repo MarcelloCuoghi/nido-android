@@ -40,6 +40,9 @@ class MainActivity : ComponentActivity() {
             acknowledge = { runtime.acknowledge(it) },
             confirmPhysicalCheck = { runtime.confirmPhysicalCheck(it) },
             clearNotice = { runtime.clearNotice() },
+            startAlertTest = { runtime.startAlertTest() },
+            cancelAlertTest = { runtime.cancelAlertTest() },
+            answerAlertTest = { runtime.answerAlertTest(it) },
             setLoad = { id, loaded -> runtime.setLoad(id, loaded) },
             setInRange = { id, inRange -> runtime.setInRange(id, inRange) },
         )
@@ -49,8 +52,19 @@ class MainActivity : ComponentActivity() {
             val confirmed by runtime.confirmed.collectAsStateWithLifecycle()
             val notice by runtime.notice.collectAsStateWithLifecycle()
             val simulated by runtime.simulated.collectAsStateWithLifecycle()
-            NidoScreen(NidoUiState(health, engine, confirmed, notice, simulated), actions)
+            val alertTest by runtime.alertTest.collectAsStateWithLifecycle()
+            NidoScreen(NidoUiState(health, engine, confirmed, notice, simulated, alertTest), actions)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runtime.appVisible.value = true
+    }
+
+    override fun onStop() {
+        runtime.appVisible.value = false
+        super.onStop()
     }
 
     override fun onResume() {
@@ -73,6 +87,8 @@ class MainActivity : ComponentActivity() {
         RuntimeBlocker.LOCATION_SERVICES_OFF -> open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         RuntimeBlocker.ALARM_VOLUME_MUTED -> open(Intent(Settings.ACTION_SOUND_SETTINGS))
         RuntimeBlocker.BATTERY_OPTIMIZATION_ACTIVE -> open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        RuntimeBlocker.EXACT_ALARM_PERMISSION_MISSING ->
+            open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null)))
         else -> openAppSettings()
     }
 

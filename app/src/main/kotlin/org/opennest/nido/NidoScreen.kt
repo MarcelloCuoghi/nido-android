@@ -50,6 +50,7 @@ import org.opennest.core.alarm.AlarmIncident
 import org.opennest.core.alarm.IncidentLifecycle
 import org.opennest.core.alarm.RiskFamily
 import org.opennest.core.api.AlarmLevel
+import org.opennest.core.api.DeliveryChannel
 import org.opennest.core.api.DeviceId
 import org.opennest.core.api.IncidentId
 import org.opennest.core.api.ReasonCode
@@ -67,6 +68,9 @@ internal class NidoActions(
     val acknowledge: (IncidentId) -> Unit = {},
     val confirmPhysicalCheck: (DeviceId) -> Unit = {},
     val clearNotice: () -> Unit = {},
+    val startAlertTest: () -> Unit = {},
+    val cancelAlertTest: () -> Unit = {},
+    val answerAlertTest: (perceived: Set<DeliveryChannel>) -> Unit = {},
     val setLoad: (DeviceId, Boolean) -> Unit = { _, _ -> },
     val setInRange: (DeviceId, Boolean) -> Unit = { _, _ -> },
 )
@@ -77,6 +81,7 @@ internal data class NidoUiState(
     val confirmed: Set<DeviceId> = emptySet(),
     val notice: Notice? = null,
     val simulated: Map<DeviceId, SimulatedState> = emptyMap(),
+    val alertTest: AlertTestState = AlertTestState.Idle,
 ) {
     val devices: List<DeviceId> get() = health.deviceReadiness.keys.sortedBy { it.value }
 
@@ -90,8 +95,8 @@ private enum class Tab(val title: Int, val icon: Int) {
     DIAGNOSTICS(R.string.tab_diagnostics, R.drawable.ic_diagnostics),
 }
 
-/** Schermata sopra le sezioni, per un dispositivo. */
-internal enum class Step { ASSOCIATE, ATTEST, DISABLE, SIMULATOR }
+/** Schermata sopra le sezioni, per un dispositivo; [ALERT_TEST] riguarda il telefono. */
+internal enum class Step { ASSOCIATE, ATTEST, DISABLE, SIMULATOR, ALERT_TEST }
 
 /** Rischio, sensore e stato del monitoraggio restano separati (RFC-005 §12). Nessun verde (AND-022). */
 @Composable
@@ -99,7 +104,7 @@ internal fun NidoScreen(state: NidoUiState, actions: NidoActions) = NidoTheme {
     var tab by rememberSaveable { mutableStateOf(Tab.STATUS) }
     var step by rememberSaveable { mutableStateOf<Step?>(null) }
     var stepDevice by rememberSaveable { mutableStateOf<String?>(null) }
-    val open = { next: Step, id: DeviceId -> step = next; stepDevice = id.value }
+    val open = { next: Step, id: DeviceId? -> step = next; stepDevice = id?.value }
     val close = { step = null; stepDevice = null; actions.clearNotice() }
 
     // Un nuovo rischio critico riporta in vista lo stato, qualunque schermata sia aperta.
@@ -110,13 +115,19 @@ internal fun NidoScreen(state: NidoUiState, actions: NidoActions) = NidoTheme {
             if (step != Step.ATTEST) step = null
         }
     }
+    // Dopo il test l'app può ripartire da zero: le domande non devono andare perse.
+    val asking = state.alertTest is AlertTestState.Asking
+    LaunchedEffect(asking) { if (asking && critical.isEmpty()) step = Step.ALERT_TEST }
     val device = state.devices.firstOrNull { it.value == stepDevice }
 
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
             ExperimentalStrip()
             val current = step
-            if (current != null && device != null) {
+            if (current == Step.ALERT_TEST) {
+                BackHandler(onBack = close)
+                Column(Modifier.weight(1f)) { AlertTestScreen(state, actions, close) }
+            } else if (current != null && device != null) {
                 BackHandler(onBack = close)
                 Column(Modifier.weight(1f)) {
                     when (current) {
@@ -124,6 +135,7 @@ internal fun NidoScreen(state: NidoUiState, actions: NidoActions) = NidoTheme {
                         Step.ATTEST -> AttestScreen(state, device, actions, close)
                         Step.DISABLE -> DisableScreen(state, device, actions, close)
                         Step.SIMULATOR -> SimulatorScreen(state, device, actions, close)
+                        Step.ALERT_TEST -> Unit // qui sopra
                     }
                 }
             } else {
@@ -163,7 +175,7 @@ private fun ExperimentalStrip() = Column(
 }
 
 @Composable
-private fun StatusScreen(state: NidoUiState, actions: NidoActions, open: (Step, DeviceId) -> Unit, go: (Tab) -> Unit) {
+private fun StatusScreen(state: NidoUiState, actions: NidoActions, open: (Step, DeviceId?) -> Unit, go: (Tab) -> Unit) {
     val now = rememberNow()
     val incidents = state.engine.openIncidents
     val critical = incidents.firstOrNull(::isActiveCritical)
@@ -198,7 +210,7 @@ private fun Welcome(onStart: () -> Unit) = Panel {
 }
 
 @Composable
-private fun CriticalScreen(incident: AlarmIncident, pathBlocked: Boolean, nowMs: Long, actions: NidoActions, open: (Step, DeviceId) -> Unit) = Column(
+private fun CriticalScreen(incident: AlarmIncident, pathBlocked: Boolean, nowMs: Long, actions: NidoActions, open: (Step, DeviceId?) -> Unit) = Column(
     Modifier
         .fillMaxSize()
         .background(NidoColors.Red)
@@ -232,7 +244,7 @@ private fun CriticalScreen(incident: AlarmIncident, pathBlocked: Boolean, nowMs:
 }
 
 @Composable
-private fun WarningPanel(incident: AlarmIncident, open: (Step, DeviceId) -> Unit) =
+private fun WarningPanel(incident: AlarmIncident, open: (Step, DeviceId?) -> Unit) =
     Panel(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, NidoColors.Amber) {
         Label(R.string.section_incident, NidoColors.Ink)
         val pending = incident.lifecycle == IncidentLifecycle.RESOLUTION_PENDING
@@ -273,7 +285,7 @@ private fun HealthPanel(state: NidoUiState, onDetails: () -> Unit) = Panel {
     state.health.monitoredDeviceIds.sortedBy { it.value }.forEach { id ->
         InfoRow(stringResource(R.string.row_link), stringResource(linkText(state.engine, id)))
     }
-    InfoRow(stringResource(R.string.row_alert), stringResource(R.string.row_alert_untested))
+    InfoRow(stringResource(R.string.row_alert), stringResource(alertTestText(state)))
     val count = state.health.blockers.size
     if (count > 0) {
         HorizontalDivider(color = NidoColors.Line)

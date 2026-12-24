@@ -77,6 +77,7 @@
     <string name="link_unknown">Non noto</string>
     <string name="row_alert">Suono e vibrazione</string>
     <string name="row_alert_untested">Non ancora provati su questo telefono</string>
+    <string name="row_alert_tested">Provati su questo telefono</string>
     <plurals name="see_limits">
         <item quantity="one">Vedi %d limitazione</item>
         <item quantity="many">Vedi le %d limitazioni</item>
@@ -141,6 +142,45 @@
     <string name="detail_firmware">Le letture del dispositivo non sono verificate</string>
     <string name="detail_travel">Nido non sa se sei in auto</string>
     <string name="detail_process">In quel periodo non ha seguito il sensore</string>
+
+    <string name="detail_alert_test">Fai la prova in Configura</string>
+
+    <string name="test_section">Prova dell\'avviso</string>
+    <string name="test_row">Suono, vibrazione e notifica</string>
+    <string name="test_title">Prova l\'avviso a schermo spento</string>
+    <string name="test_text">Dopo l\'avvio spegni lo schermo. Circa mezzo minuto dopo il telefono suona e vibra come in un allarme, ma è solo una prova. Per fermarla, apri Nido. Una prova riuscita non promette che un allarme futuro arrivi.</string>
+    <string name="test_armed_title">Spegni lo schermo adesso</string>
+    <string name="test_armed_text">Posa il telefono e aspetta circa mezzo minuto senza aprire Nido. Quando suona, lascialo suonare almeno cinque secondi e guarda la notifica sullo schermo bloccato. Poi apri Nido.</string>
+    <string name="test_running">Prova in corso</string>
+    <string name="test_ask_title">Che cosa hai notato prima di aprire Nido?</string>
+    <string name="test_ask_sound">Hai sentito il suono?</string>
+    <string name="test_ask_vibration">Hai sentito la vibrazione?</string>
+    <string name="test_ask_notification">Hai visto la notifica?</string>
+    <string name="answer_yes">Sì</string>
+    <string name="answer_no">No</string>
+    <string name="test_passed_title">Prova superata</string>
+    <string name="test_passed_text">Vale fino al prossimo aggiornamento di Android o di Nido.</string>
+    <string name="test_failed_title">Prova non superata</string>
+    <string name="test_alarm_missed">Il telefono non ha avviato la prova all\'ora prevista.</string>
+    <string name="test_opened_too_soon">Hai aperto Nido troppo presto. Ripeti e lascia suonare il telefono almeno cinque secondi.</string>
+    <string name="test_service_refused">Android non ha permesso a Nido di avviarsi a schermo spento.</string>
+    <string name="test_refused">Bloccato dal telefono</string>
+    <string name="test_not_perceived">Non notato</string>
+    <string name="channel_sound">Suono</string>
+    <string name="channel_vibration">Vibrazione</string>
+    <string name="channel_notification">Notifica</string>
+    <string name="test_invalid_title">Prova non valida</string>
+    <string name="test_invalid_screen">Lo schermo era acceso. Ripeti e spegnilo subito dopo l\'avvio.</string>
+    <string name="test_invalid_app">Nido era aperta sullo schermo. Ripeti e spegni lo schermo subito dopo l\'avvio.</string>
+    <string name="test_invalid_service">Nido era ancora attiva in background. Aspetta qualche secondo e ripeti.</string>
+    <string name="test_invalid_not_allowed">Nel frattempo le condizioni sono cambiate.</string>
+    <string name="test_needs_no_monitoring">Per la prova disabilita prima il monitoraggio e chiudi i rischi aperti. Poi ricordati di riabilitarlo.</string>
+    <string name="test_needs_notifications">Consenti le notifiche e il canale degli allarmi</string>
+    <string name="test_needs_exact_alarm">Consenti a Nido sveglie e promemoria: servono per avviare la prova a schermo spento</string>
+    <string name="action_test">Prova</string>
+    <string name="action_test_again">Ripeti</string>
+    <string name="action_test_start">Avvia la prova</string>
+    <string name="action_test_answer">Conferma le risposte</string>
 
     <string name="technical">Dettagli tecnici</string>
     <string name="technical_adapter">Adattatore</string>

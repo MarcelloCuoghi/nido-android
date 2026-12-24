@@ -9,4 +9,5 @@
     <string name="nido_notification_unavailable">Monitoraggio non operativo. Apri Nido per i dettagli.</string>
     <string name="nido_notification_degraded">Monitoraggio con limitazioni. Apri Nido per i dettagli.</string>
     <string name="nido_notification_running">Monitoraggio sperimentale in corso.</string>
+    <string name="nido_notification_test">Prova dell\'avviso in corso.</string>
 </resources>

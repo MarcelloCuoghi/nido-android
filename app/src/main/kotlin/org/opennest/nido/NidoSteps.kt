@@ -45,7 +45,7 @@ private val OCCASIONAL = listOf(
 )
 
 @Composable
-internal fun SetupScreen(state: NidoUiState, actions: NidoActions, open: (Step, DeviceId) -> Unit) = Scrolling {
+internal fun SetupScreen(state: NidoUiState, actions: NidoActions, open: (Step, DeviceId?) -> Unit) = Scrolling {
     Title(R.string.setup_title)
     state.notice?.let { NoticePanel(it) }
     Panel {
@@ -61,6 +61,7 @@ internal fun SetupScreen(state: NidoUiState, actions: NidoActions, open: (Step, 
         Label(R.string.setup_advised)
         ADVISED.forEach { CheckRow(state, it, actions) }
     }
+    AlertTestPanel(state) { open(Step.ALERT_TEST, null) }
 }
 
 @Composable
@@ -90,7 +91,7 @@ private fun CheckRow(state: NidoUiState, blocker: RuntimeBlocker, actions: NidoA
 }
 
 @Composable
-private fun DeviceRow(state: NidoUiState, id: DeviceId, number: Int, actions: NidoActions, open: (Step, DeviceId) -> Unit) {
+private fun DeviceRow(state: NidoUiState, id: DeviceId, number: Int, actions: NidoActions, open: (Step, DeviceId?) -> Unit) {
     val monitored = id in state.health.monitoredDeviceIds
     val confirmed = id in state.confirmed
     val detail = when {
@@ -108,7 +109,7 @@ private fun DeviceRow(state: NidoUiState, id: DeviceId, number: Int, actions: Ni
 }
 
 @Composable
-internal fun DiagnosticsScreen(state: NidoUiState, open: (Step, DeviceId) -> Unit) = Scrolling {
+internal fun DiagnosticsScreen(state: NidoUiState, open: (Step, DeviceId?) -> Unit) = Scrolling {
     Title(R.string.tab_diagnostics)
     Panel {
         val count = state.health.blockers.size
@@ -219,7 +220,7 @@ internal fun SimulatorScreen(state: NidoUiState, id: DeviceId, actions: NidoActi
 // --- Pulsanti e righe ---
 
 @Composable
-private fun Choice(text: Int, selected: Boolean, modifier: Modifier, sign: SeatSign? = null, onClick: () -> Unit) {
+internal fun Choice(text: Int, selected: Boolean, modifier: Modifier, sign: SeatSign? = null, onClick: () -> Unit) {
     val content = if (selected) Color.White else NidoColors.Petrol
     Surface(
         modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
@@ -233,7 +234,7 @@ private fun Choice(text: Int, selected: Boolean, modifier: Modifier, sign: SeatS
 }
 
 @Composable
-private fun ItemRow(name: String, detail: String, trailing: @Composable () -> Unit = {}) {
+internal fun ItemRow(name: String, detail: String, trailing: @Composable () -> Unit = {}) {
     HorizontalDivider(color = NidoColors.Line)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -262,7 +263,7 @@ internal fun OutlineButton(text: Int, color: Color, vararg args: Any, onClick: (
 ) { Text(stringResource(text, *args), textAlign = TextAlign.Center) }
 
 @Composable
-private fun SmallButton(text: Int, onClick: () -> Unit) = Button(
+internal fun SmallButton(text: Int, onClick: () -> Unit) = Button(
     onClick, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp),
 ) { Text(stringResource(text), style = MaterialTheme.typography.titleSmall) }
 
@@ -310,7 +311,8 @@ private fun detailOf(blocker: RuntimeBlocker): Int = when (blocker) {
     RuntimeBlocker.BACKGROUND_RESTRICTED -> R.string.detail_background
     RuntimeBlocker.BATTERY_OPTIMIZATION_ACTIVE -> R.string.detail_battery_optimization
     RuntimeBlocker.UNUSED_APP_RESTRICTIONS_ACTIVE -> R.string.detail_unused_app
-    RuntimeBlocker.ALERT_TEST_NOT_PASSED, RuntimeBlocker.FULL_SCREEN_INTENT_UNAVAILABLE -> R.string.detail_not_yet
+    RuntimeBlocker.ALERT_TEST_NOT_PASSED -> R.string.detail_alert_test
+    RuntimeBlocker.FULL_SCREEN_INTENT_UNAVAILABLE -> R.string.detail_not_yet
     RuntimeBlocker.ALARM_VOLUME_MUTED -> R.string.detail_volume
     RuntimeBlocker.PHONE_BATTERY_LOW -> R.string.detail_phone_battery
     RuntimeBlocker.DEVICE_NOT_ASSOCIATED -> R.string.detail_not_associated

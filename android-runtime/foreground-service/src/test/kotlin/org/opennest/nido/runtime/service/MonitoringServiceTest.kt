@@ -51,11 +51,11 @@ class HostApplication : Application(), MonitoringHostProvider, MonitoringHost {
     override val engine = MutableStateFlow(running)
     val starts = mutableListOf<Pair<Boolean, String?>>()
 
-    /** `true` = scadenza, `false` = prova di vitalità. */
-    val wakeAlarms = mutableListOf<Boolean>()
+    override val alertTestRunning = MutableStateFlow(false)
+    val wakeAlarms = mutableListOf<WakeAlarm>()
 
-    override fun onWakeAlarm(deadline: Boolean, done: () -> Unit) {
-        wakeAlarms += deadline
+    override fun onWakeAlarm(alarm: WakeAlarm, done: () -> Unit) {
+        wakeAlarms += alarm
         done()
     }
 
@@ -135,6 +135,37 @@ class MonitoringServiceTest {
         app.health.value = health(ProtectionReadiness.SETUP_REQUIRED, monitored = false)
         idle()
         assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun `the alert test keeps it only while it runs`() {
+        app.health.value = health(ProtectionReadiness.SETUP_REQUIRED, monitored = false)
+        app.alertTestRunning.value = true
+        MonitoringService.startForAlertTest(app, app)
+        assertEquals(MonitoringService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+        controller.create().get().onStartCommand(null, 0, 1)
+        idle()
+        assertTrue(MonitoringService.isRunning)
+        assertEquals(app.getString(R.string.nido_notification_test), text())
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        app.alertTestRunning.value = false
+        idle()
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        controller.destroy()
+        assertFalse(MonitoringService.isRunning)
+    }
+
+    /** Uno stop deciso per l'avvio precedente non deve fermare quello nuovo. */
+    @Test
+    fun `a stop applies only to the start it was decided for`() {
+        app.health.value = health(ProtectionReadiness.SETUP_REQUIRED, monitored = false)
+        controller.create().get().onStartCommand(null, 0, 4)
+        idle()
+        assertEquals(4, shadowOf(service).stopSelfId)
+        service.onStartCommand(null, 0, 5)
+        idle()
+        assertEquals(5, shadowOf(service).stopSelfId)
+        controller.destroy()
     }
 
     @Test

@@ -6,6 +6,7 @@
     <string name="nido_alert_title_critical">Verifica subito il bambino</string>
     <string name="nido_alert_title_warning">Controlla il seggiolino</string>
     <string name="nido_alert_title_path">Gli avvisi possono non arrivare</string>
+    <string name="nido_alert_title_test">Solo prova: nessun pericolo</string>
     <string name="nido_alert_title_session">Monitoraggio sperimentale avviato</string>
 
     <string name="nido_alert_lost_pad">Il telefono non rileva più il seggiolino, che risultava occupato.</string>
@@ -20,6 +21,7 @@
     <string name="nido_alert_degraded">Monitoraggio interrotto o limitato. Verifica il seggiolino.</string>
     <string name="nido_alert_degraded_battery">Monitoraggio interrotto o limitato, e batteria del dispositivo scarica. Verifica il seggiolino.</string>
     <string name="nido_alert_battery">Batteria del dispositivo del seggiolino scarica.</string>
+    <string name="nido_alert_test">Nido sta provando suono, vibrazione e notifica. Apri l\'app per fermare la prova e rispondere.</string>
     <string name="nido_alert_path">Qualcosa sul telefono limita gli avvisi di Nido. Non farci affidamento e apri l\'app per i dettagli.</string>
     <string name="nido_alert_session_pad">All\'avvio il sensore indicava la seduta occupata.</string>
     <string name="nido_alert_session_clip">All\'avvio il sensore indicava la clip chiusa. Non prova che il bambino fosse seduto.</string>
