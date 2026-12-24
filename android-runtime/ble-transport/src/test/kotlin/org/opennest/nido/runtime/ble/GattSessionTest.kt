@@ -242,7 +242,7 @@ class GattSessionTest {
     @Test
     fun `AND-T31c a peripheral that stops answering is found by the probe`() = runTest {
         val (session, client) = ready()
-        session.watch(REF, 1_000)
+        session.watch(REF, 1_000, { testScheduler.currentTime }) {}
         repeat(3) {
             advanceTimeBy(1_000)
             runCurrent()
@@ -260,7 +260,7 @@ class GattSessionTest {
     @Test
     fun `AND-017 the time spent in the queue does not delay the next probe`() = runTest {
         val (session, client) = ready()
-        session.watch(OTHER_REF, 1_000)
+        session.watch(OTHER_REF, 1_000, { testScheduler.currentTime }) {}
         val read = async { session.read(REF) }
         advanceTimeBy(1_600)
         client.events.onRead(REF, byteArrayOf(1), STATUS_OK)
@@ -332,7 +332,7 @@ class GattSessionTest {
     @Test
     fun `a probe error closes the link and the probe waits for the first interval`() = runTest {
         val (session, client) = ready()
-        session.watch(REF, 1_000)
+        session.watch(REF, 1_000, { testScheduler.currentTime }) {}
         advanceTimeBy(999)
         assertTrue(client.started.isEmpty())
         advanceTimeBy(2)

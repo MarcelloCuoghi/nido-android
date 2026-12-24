@@ -5,8 +5,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -148,20 +146,43 @@ internal class GattSession(
 
     // --- Vitalità ---
 
-    /** Legge [probe] ogni [intervalMs] finché il collegamento è aperto; se fallisce lo chiude con `TIMEOUT` (AND-017). */
-    fun watch(probe: CharacteristicRef, intervalMs: Long) {
+    private val wakes = Channel<Unit>(Channel.CONFLATED)
+
+    /** Inizio dell'ultima prova, o della sorveglianza; `null` se il collegamento non ha una prova. */
+    @Volatile
+    var probedAt: Long? = null
+        private set
+
+    /**
+     * Legge [probe] ogni [intervalMs] finché il collegamento è aperto; se fallisce lo chiude con `TIMEOUT` (AND-017).
+     * [now] avanza anche con la CPU sospesa, i timer no: per questo [wake] fa ricontrollare subito la scadenza (AND-025).
+     */
+    fun watch(probe: CharacteristicRef, intervalMs: Long, now: () -> Long, onProbe: (latenessMs: Long) -> Unit) {
+        val start = now()
+        probedAt = start
         val job = scope.launch {
-            delay(intervalMs)
+            var due = start + intervalMs
             while (true) {
-                // L'intervallo si conta dall'inizio della prova: attesa in coda e risposta non lo allungano.
-                coroutineScope {
-                    launch { delay(intervalMs) }
-                    val result = read(probe)
-                    if (result is GattResult.Failed) end(LinkCause.TIMEOUT, result.platformStatus)
+                val left = due - now()
+                if (left > 0) {
+                    withTimeoutOrNull(left) { wakes.receive() }
+                    continue
                 }
+                // L'intervallo si conta dall'inizio della prova: attesa in coda e risposta non lo allungano.
+                val started = now()
+                due = started + intervalMs
+                probedAt = started
+                onProbe(-left)
+                val result = read(probe)
+                if (result is GattResult.Failed) end(LinkCause.TIMEOUT, result.platformStatus)
             }
         }
         lost.invokeOnCompletion { job.cancel() }
+    }
+
+    /** Il processo è sveglio: una prova scaduta parte subito. */
+    fun wake() {
+        wakes.trySend(Unit)
     }
 
     // --- Coda ---
@@ -263,6 +284,7 @@ internal class GattSession(
 
     override fun onNotification(ref: CharacteristicRef, value: ByteArray) {
         synchronized(lock) { subscriptions[ref] }?.trySend(value)
+        wake()
     }
 
     /** Le sottoscrizioni possono non valere più: si riparte da una connessione nuova (H-25). */

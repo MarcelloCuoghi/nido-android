@@ -43,7 +43,6 @@ class AndroidGattDriver(
     private class Client(private val gatt: BluetoothGatt, private val callback: Callback) : GattClient {
         override fun discoverServices() = started(gatt.discoverServices())
 
-
         override fun read(ref: CharacteristicRef): GattFailure? = with(ref) { characteristic ->
             if (!characteristic.has(BluetoothGattCharacteristic.PROPERTY_READ)) return GattFailure.NOT_PERMITTED
             started(gatt.readCharacteristic(characteristic))
@@ -142,7 +141,6 @@ class AndroidGattDriver(
         )
 
         override fun onServiceChanged(gatt: BluetoothGatt) = events.onServicesChanged()
-
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) =
             events.onWrite(refOf(characteristic), status)
