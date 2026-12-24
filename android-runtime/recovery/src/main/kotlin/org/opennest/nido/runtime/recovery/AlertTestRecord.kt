@@ -30,7 +30,7 @@ class AlertTestRecord(context: Context) {
     fun saveDueAt(at: Long?) {
         if (at == dueAt) return
         dueAt = at
-        runCatching { if (at == null) dueFile.delete() else writeDurably(dueFile, at.toString()) }
+        val _ = runCatching { if (at == null) dueFile.delete() else writeDurably(dueFile, at.toString()) }
     }
 
     /** Un esito superato che non si riesce a salvare vale solo per questo processo. Quello vecchio non deve tornare. */

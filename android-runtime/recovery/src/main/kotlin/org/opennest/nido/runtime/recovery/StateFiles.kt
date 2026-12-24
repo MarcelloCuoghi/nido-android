@@ -27,7 +27,9 @@ internal class StateMarker(private val file: File) {
 
     fun ensure(ref: String) {
         // Un guasto qui non annulla un commit riuscito: si riprova al prossimo.
-        if (!exists()) runCatching { write(ref) }
+        if (!exists()) {
+            val _ = runCatching { write(ref) }
+        }
     }
 
     fun write(ref: String) {

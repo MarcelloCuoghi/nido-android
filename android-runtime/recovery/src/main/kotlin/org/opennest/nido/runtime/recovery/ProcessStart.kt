@@ -55,7 +55,7 @@ class ProcessHistory(private val context: Context) {
         val current = RunRecord(bootCount, bootId(last, bootCount), Process.myPid(), updatedAt)
         val previous = previousTermination(last, current, exits(), wasForceStopped())
         // Se la scrittura fallisce, al prossimo avvio si ha al più un'identità nuova: la via conservativa.
-        runCatching { writeDurably(file, current.encode()) }
+        val _ = runCatching { writeDurably(file, current.encode()) }
         return ProcessStart(BootSessionId(current.bootId), previous)
     }
 

@@ -5,6 +5,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import org.opennest.adapters.simulator.SimulatedDevice
 import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
@@ -109,7 +110,7 @@ class SimulatedRadio(private val scope: CoroutineScope) : GattDriver {
             }
         }
 
-        private fun launch(block: suspend () -> Unit) = scope.launch(job) { block() }
+        private fun launch(block: suspend () -> Unit) = (scope + job).launch { block() }
 
         fun drop(status: Int) {
             peer.device.dropLink()

@@ -67,7 +67,7 @@ class TravelEvidence private constructor(
     private fun <T> next(last: Reading<T>?, value: T, atMs: Long, nowMs: Long, maxAgeMs: Long): Reading<T>? {
         if (atMs > nowMs || (last != null && atMs <= last.atMs)) return last
         val continues = last != null && last.value == value && atMs - last.atMs < maxAgeMs
-        return Reading(value, atMs, if (continues) last!!.since else atMs)
+        return Reading(value, atMs, if (continues) last.since else atMs)
     }
 
     /** L'incertezza conta sempre contro: per il veicolo si toglie, per il veicolo fermo si aggiunge. */

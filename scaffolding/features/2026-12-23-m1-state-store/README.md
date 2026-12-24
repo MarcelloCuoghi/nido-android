@@ -21,6 +21,7 @@ Il build Gradle e i pezzi di `recovery` che servono per ospitare l'engine: `Room
 | 2026-12-23 | Quarantena solo per corruzione e contenuto non decodificabile; ultimi 3 database | Gli altri errori possono essere temporanei: si propagano e l'engine riprova |
 | 2026-12-23 | Audit limitato alle ultime 20.000 voci | Limite di spazio, non una soglia di sicurezza |
 | 2026-12-23 | Causa della terminazione cercata con il PID del processo precedente | La cronologia di Android conserva anche uscite più vecchie |
+| 2026-12-24 | Gradle 9.9.4, AGP 9.5.3, Kotlin 2.5.0, KSP 2.3.16, coroutines 1.11.0, Compose BOM 2026.12.00, tutti insieme | Dipendono l'uno dall'altro: separati non compilano. `compileSdk` 37.1 lo richiede Compose; `targetSdk` resta 36, quindi le regole di Android 37 non si applicano. `opennest-core` si aggiorna subito dopo: un Kotlin vecchio non legge i moduli compilati con quello nuovo, il contrario sì |
 
 ## Limiti
 

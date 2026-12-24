@@ -155,7 +155,7 @@ class BleTransport(
 
     /** Un difetto della diagnostica non deve fermare il runtime. */
     private fun report(event: RuntimeDiagnostic) {
-        runCatching { diagnostics.report(event) }
+        val _ = runCatching { diagnostics.report(event) }
     }
 
     override suspend fun connect(deviceId: DeviceId): LinkConnection {

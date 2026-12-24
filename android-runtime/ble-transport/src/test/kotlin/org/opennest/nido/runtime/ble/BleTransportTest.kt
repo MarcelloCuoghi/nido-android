@@ -445,7 +445,7 @@ class BleTransportTest {
         val transport = transport()
         driver.onOpen = { error("radio") }
         repeat(2) { assertTrue(runCatching { transport.connect(id) }.exceptionOrNull() is IllegalStateException) }
-        runCatching { transport.connect(id) }
+        val _ = runCatching { transport.connect(id) }
         assertEquals(listOf(false, false, true), driver.clients.map { it.autoConnect })
     }
 
@@ -460,7 +460,7 @@ class BleTransportTest {
             }
         }
         assertTrue(driver.clients.all { !it.autoConnect && it.closed == 1 })
-        repeat(2) { runCatching { transport.connect(id) } }
+        repeat(2) { val _ = runCatching { transport.connect(id) } }
         launch { transport.connect(DeviceId("other")) }.also {
             runCurrent()
             assertFalse(driver.clients.last().autoConnect)

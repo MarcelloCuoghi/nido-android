@@ -23,7 +23,7 @@ internal class DurableDriver(private val delegate: SQLiteDriver) : SQLiteDriver 
 
     /** Chiudere due volte la stessa connessione non ha effetto. */
     fun closeAll() = synchronized(opened) {
-        opened.forEach { runCatching { it.close() } }
+        opened.forEach { val _ = runCatching { it.close() } }
         opened.clear()
     }
 }
