@@ -128,7 +128,8 @@ class AndroidGattDriver(
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             // Nelle versioni meno recenti di Android una chiusura arrivata durante la registrazione del client non ha effetto, e il tentativo
-            // prosegue: senza questa seconda chiusura resterebbe una connessione che nessuno possiede.
+            // prosegue: senza questa seconda chiusura resterebbe una connessione che nessuno possiede. Se il dispositivo è
+            // fuori portata la richiesta resta comunque aperta finché non torna.
             if (closed) return gatt.release()
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> events.onConnection(true, status)

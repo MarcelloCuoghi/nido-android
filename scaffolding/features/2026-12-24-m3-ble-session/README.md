@@ -50,7 +50,8 @@ Ogni passo è una PR a sé.
 - **RSSI come prova di vitalità.** AND-017 la ammette, ma il valore lo dà il controller del telefono: non prova che la periferica risponda, quindi non copre AND-T31 (c). La lettura di una caratteristica sì, ma il profilo (RFC-002 §4) non ha un campo per indicarla. Per ora il trasporto la riceve a parte: serve una decisione sulle RFC.
 - **Tempi a schermo spento.** Timeout e vitalità usano timer del processo, che si fermano a CPU sospesa: la prima notte di M2 ha misurato pause di circa 30 minuti. Con una periferica bloccata la perdita si scoprirebbe altrettanto tardi (H-20, H-25). Le finestre critiche di RFC-005 §8.1 riguardano le scadenze dell'engine, non questa prova: serve una decisione sulle RFC.
 - **Richiesta persistente rimasta appesa.** Se lo stack Bluetooth riparte senza `ACTION_STATE_CHANGED`, la richiesta aperta potrebbe non connettersi più e nulla se ne accorge. Da misurare (AND-T31 b); il rimedio sarebbe rinnovarla ogni tanto.
-- **Una prova di vitalità a cui la periferica risponde con un errore** chiude il collegamento, come chiede AND-017 alla lettera, anche se la risposta dimostra che è viva. Una caratteristica scelta male darebbe riconnessioni continue.
+- **Una prova di vitalità a cui la periferica risponde con un errore** chiude il collegamento, come chiede AND-017 alla lettera, anche se la risposta dimostra che è viva. Una caratteristica scelta male, mancante o ambigua darebbe riconnessioni continue: prima di un adattatore reale va trattata come errore di configurazione.
+- **Chiusura durante la registrazione del client (Android 12–14).** Se il tentativo si annulla in quell'istante con il dispositivo fuori portata, una richiesta senza proprietario resta aperta finché il dispositivo non torna; allora viene chiusa. Le API pubbliche non offrono un rimedio completo.
 
 ## Esito
 
