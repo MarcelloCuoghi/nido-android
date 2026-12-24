@@ -16,7 +16,5 @@ dependencies {
     testImplementation("opennest-core.adapters:simulator")
     testImplementation("opennest-core:test-fixtures")
     testImplementation(libs.junit4)
-    testImplementation(libs.robolectric)
-    testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.test)
 }
