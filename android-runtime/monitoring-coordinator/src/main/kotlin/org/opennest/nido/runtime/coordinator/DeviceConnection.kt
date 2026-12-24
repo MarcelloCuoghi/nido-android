@@ -24,6 +24,7 @@ import org.opennest.core.api.LoadState
 import org.opennest.core.api.ObservationQuality
 import org.opennest.core.api.PlatformEvent
 import org.opennest.core.api.SignalValue
+import kotlin.random.Random
 
 /**
  * Tiene connesso un dispositivo e rispetta l'ordine di RFC-005 §7.2 a ogni connessione: `CONNECTED`, identificazione,
@@ -53,7 +54,7 @@ internal class DeviceConnection(
         while (true) {
             blockedBy.first { it == null }
             failures = if (attempt()) 0 else failures + 1
-            delay(retryDelayMs(failures))
+            delay(retryDelayMs(failures, Random.nextDouble()))
         }
     }
 
@@ -161,7 +162,11 @@ internal class DeviceConnection(
         private const val RETRY_MIN_MS = 250L
         private const val RETRY_MAX_MS = 30_000L
 
-        fun retryDelayMs(failures: Int): Long = (RETRY_MIN_MS shl failures.coerceIn(0, 10)).coerceAtMost(RETRY_MAX_MS)
+        /** [jitter] da 0 a 1 allunga l'attesa fino a un quarto: più dispositivi non riprovano insieme (AND-019). */
+        fun retryDelayMs(failures: Int, jitter: Double): Long {
+            val base = (RETRY_MIN_MS shl failures.coerceIn(0, 10)).coerceAtMost(RETRY_MAX_MS)
+            return base + (base * jitter / 4).toLong()
+        }
     }
 }
 

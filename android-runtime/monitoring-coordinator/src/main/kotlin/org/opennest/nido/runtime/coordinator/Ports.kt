@@ -89,6 +89,9 @@ sealed interface RuntimeDiagnostic {
 
     data class ConnectFailed(val exceptionType: String) : RuntimeDiagnostic
 
+    /** [platformStatus] è il codice grezzo della piattaforma, se c'è (RFC-005 §7.1). */
+    data class LinkEnded(val cause: LinkCause, val platformStatus: Int?) : RuntimeDiagnostic
+
     data class AdapterFailed(val exceptionType: String) : RuntimeDiagnostic
 
     data class FirmwareUnsupported(val profileId: ProfileId) : RuntimeDiagnostic
