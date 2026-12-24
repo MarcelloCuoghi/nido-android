@@ -88,14 +88,14 @@ class AlertTestTest {
         val outcomes = mutableMapOf<DeliveryChannel, DeliveryOutcome>()
         var stuck: DeliveryChannel? = null
 
-        /** Come una chiamata di sistema: l'annullamento non la interrompe. */
+        /** Come una chiamata di sistema: l'annullamento non interrompe l'avvio. Lo stop aspetta il suo turno. */
         var slow: CompletableDeferred<Unit>? = null
         override val updates = MutableSharedFlow<DeliveryUpdate>()
 
         override suspend fun execute(intent: AlarmIntent): DeliveryOutcome {
             sent += intent
             if (intent.channel == stuck) awaitCancellation()
-            if (intent.channel == LOCAL_AUDIO) slow?.let { withContext(NonCancellable) { it.await() } }
+            if (intent.channel == LOCAL_AUDIO) slow?.let { if (intent.kind == IntentKind.ALERT) withContext(NonCancellable) { it.await() } else it.await() }
             done += intent
             return outcomes[intent.channel] ?: ACCEPTED
         }
