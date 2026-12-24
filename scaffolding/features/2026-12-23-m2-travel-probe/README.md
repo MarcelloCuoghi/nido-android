@@ -16,6 +16,7 @@
 | 2026-12-23 | Un valore non riconfermato scade come nel Core | Si misura ciò che il Core userebbe davvero |
 | 2026-12-23 | Servizio di tipo `location`, avviato dalla schermata | La posizione è un permesso «mentre è in uso» |
 | 2026-12-23 | `play-services-location` 21.3.0 | La 21.4.0 è compilata con Kotlin 2.3: il nostro 2.0.21 non la legge. Si aggiorna insieme a Kotlin |
+| 2026-12-24 | Kotlin 2.5.0 | Il limite sulla 21.4.0 non c'è più: la propone Dependabot |
 
 ## Da tenere presente per la decisione
 

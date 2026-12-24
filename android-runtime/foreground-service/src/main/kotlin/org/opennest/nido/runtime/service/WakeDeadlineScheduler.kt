@@ -222,7 +222,7 @@ class WakeDeadlineScheduler(
         }
         when {
             remaining == 0L -> alarm.cancel()
-            same && previous?.alarmExact == next.exact -> next.alarmExact = next.exact
+            same && previous.alarmExact == next.exact -> next.alarmExact = next.exact
             else -> next.alarmExact = alarm.set(remaining, next.exact)
         }
     }

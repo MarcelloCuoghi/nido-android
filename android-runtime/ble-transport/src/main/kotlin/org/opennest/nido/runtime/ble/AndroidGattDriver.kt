@@ -34,6 +34,7 @@ class AndroidGattDriver(
     override fun open(deviceId: DeviceId, autoConnect: Boolean, events: GattEvents): GattClient {
         val device = checkNotNull(deviceOf(deviceId)) { "dispositivo non associato" }
         val callback = Callback(events)
+        @Suppress("DEPRECATION") // la variante nuova richiede Android 37
         val gatt = checkNotNull(device.connectGatt(context, autoConnect, callback, BluetoothDevice.TRANSPORT_LE)) {
             "connessione rifiutata dal sistema"
         }
@@ -179,8 +180,8 @@ class AndroidGattDriver(
         const val NOTIFYING = BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE
 
         fun BluetoothGatt.release() {
-            runCatching { disconnect() }
-            runCatching { close() }
+            val _ = runCatching { disconnect() }
+            val _ = runCatching { close() }
         }
     }
 }

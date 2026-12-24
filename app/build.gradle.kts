@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
@@ -15,6 +14,7 @@ android {
         resValue("string", "app_version", "0.1.0-m1")
     }
     buildFeatures.compose = true
+    buildFeatures.resValues = true
     lint.disable += "OldTargetApi" // il passaggio a 37 cambia le regole sull'audio in background: va pianificato (RFC-005 §3.2)
 }
 

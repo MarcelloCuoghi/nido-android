@@ -19,6 +19,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Dipendono l'uno dall'altro: in PR separate non compilano.
+    groups:
+      toolchain:
+        patterns:
+          - "gradle-wrapper"
+          - "com.android.*"
+          - "org.jetbrains.kotlin*"
+          - "com.google.devtools.ksp*"
+          - "androidx.compose*"
     commit-message:
       prefix: build
       include: scope

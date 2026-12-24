@@ -40,6 +40,7 @@ class CompanionTest {
 
     @Test
     @Config(sdk = [36])
+    @Suppress("DEPRECATION") // il costruttore nuovo richiede Android 37
     fun `each event becomes one presence`() {
         listOf(
             DevicePresenceEvent.EVENT_BLE_APPEARED, DevicePresenceEvent.EVENT_BT_CONNECTED,

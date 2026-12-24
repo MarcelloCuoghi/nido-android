@@ -24,6 +24,7 @@ class PersistentLink(private val context: Context, private val log: (String) -> 
             .firstNotNullOfOrNull { it.deviceMacAddress }?.toString()?.uppercase()
         try {
             val device = adapter.getRemoteLeDevice(associated ?: ABSENT_ADDRESS, BluetoothDevice.ADDRESS_TYPE_RANDOM)
+            @Suppress("DEPRECATION") // la variante nuova richiede Android 37
             gatt = device.connectGatt(context, true, callback, BluetoothDevice.TRANSPORT_LE)
             log(if (gatt == null) "LINK_REFUSED" else if (associated == null) "LINK_WAITING_ABSENT" else "LINK_WAITING")
         } catch (_: SecurityException) {
