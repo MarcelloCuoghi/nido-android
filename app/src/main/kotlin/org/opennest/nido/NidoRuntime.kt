@@ -168,8 +168,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
      */
     override fun onWakeAlarm(deadline: Boolean, done: () -> Unit) {
         processing.hold(PROCESSING_MS)
-        // Con l'allarme della prova quello delle scadenze può essere ancora impostato: la riserva lo ritarderebbe.
-        if (deadline) deadlineAlarm.armFallback(FALLBACK_ALARM_MS)
+        deadlineAlarm.armFallback(deadline, FALLBACK_ALARM_MS)
         scope.launch {
             try {
                 withTimeoutOrNull(BROADCAST_MS) {
