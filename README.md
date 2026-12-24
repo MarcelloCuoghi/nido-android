@@ -41,7 +41,7 @@ Servono un JDK 21, l'Android SDK (`local.properties` con `sdk.dir`, oppure `ANDR
 
 `minSdk` 31, `compileSdk` 36 (RFC-005 §3.2). `targetSdk` 36. Gli altri moduli entrano in `settings.gradle.kts` quando hanno codice.
 
-`./gradlew :app:assembleDebug` produce l'app della milestone M1: funziona **solo con dispositivi simulati**, non emette alcun allarme e non va usata come protezione.
+`./gradlew :app:assembleDebug` produce l'app della milestone M1: funziona **solo con dispositivi simulati**, suona e vibra solo per prova e non va usata come protezione.
 
 Il carattere incluso, Atkinson Hyperlegible Next, ha licenza SIL Open Font License 1.1 (`app/src/main/assets/licenses/`).
 

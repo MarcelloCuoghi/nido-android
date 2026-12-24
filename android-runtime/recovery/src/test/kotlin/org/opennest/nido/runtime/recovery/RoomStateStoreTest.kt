@@ -124,7 +124,8 @@ class RoomStateStoreTest {
 
     @Test
     fun `ENG-014 a newer format is kept`() {
-        val newer = String(PersistedStateCodec.encode(state(1))).replaceFirst("opennest-state 1 ", "opennest-state 99 ").toByteArray()
+        val newer = String(PersistedStateCodec.encode(state(1)))
+            .replaceFirst("opennest-state ${PersistedState.CURRENT_SCHEMA_VERSION} ", "opennest-state 99 ").toByteArray()
         process { it.open().dao().save(newer, emptyList(), 100) }
         val result = process { it.load() } as LoadResult.Unreadable
         assertEquals(99, result.schemaVersion)

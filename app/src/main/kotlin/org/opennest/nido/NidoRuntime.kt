@@ -38,13 +38,13 @@ import org.opennest.nido.runtime.coordinator.ProtectionReadiness
 import org.opennest.nido.runtime.coordinator.RecoveryReason
 import org.opennest.nido.runtime.coordinator.RuntimeBlocker
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
+import org.opennest.nido.runtime.delivery.PlatformAlarmDelivery
 import org.opennest.nido.runtime.recovery.ProcessHistory
 import org.opennest.nido.runtime.recovery.RoomConfigStore
 import org.opennest.nido.runtime.recovery.RoomStateStore
 import org.opennest.nido.runtime.service.AndroidMonotonicClock
 import org.opennest.nido.runtime.service.AndroidWallClock
 import org.opennest.nido.runtime.service.DeadlineAlarm
-import org.opennest.nido.runtime.service.MissingAlertDelivery
 import org.opennest.nido.runtime.service.MonitoringHost
 import org.opennest.nido.runtime.service.MonitoringHostProvider
 import org.opennest.nido.runtime.service.MonitoringService
@@ -115,8 +115,13 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
             scope, clock, deadlineAlarm, TimedWakeLock(context, "nido:critical-window", ::log), processing,
             WAKE_MARGIN_MS, PROCESSING_MS, FALLBACK_ALARM_MS, ::log,
         )
+        val delivery = PlatformAlarmDelivery(
+            context, scope, org.opennest.nido.runtime.service.R.drawable.nido_ic_status,
+            classOf = { mutableEngine.value.assessments[it]?.monitoringClass },
+            keepAwake = { processing.hold(PROCESSING_MS) },
+        )
         val host = OpenNestEngine(
-            scope, clock, AndroidWallClock, scheduler, RoomStateStore(context), MissingAlertDelivery,
+            scope, clock, AndroidWallClock, scheduler, RoomStateStore(context), delivery,
             SimulationPolicy.safety, SimulationPolicy.alarm,
             AuditIdentity(UUID.randomUUID().toString(), context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"),
             diagnostics = { log(it) },

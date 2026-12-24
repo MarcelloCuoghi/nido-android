@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mai testi che dichiarino o lascino intendere una protezione, né «abbandono» (RFC-004 §4 e §11, RFC-005 §12). -->
+<resources>
+    <string name="nido_alert_experimental">Sperimentale: non usare come protezione</string>
+
+    <string name="nido_alert_title_critical">Verifica subito il bambino</string>
+    <string name="nido_alert_title_warning">Controlla il seggiolino</string>
+    <string name="nido_alert_title_path">Gli avvisi possono non arrivare</string>
+    <string name="nido_alert_title_session">Monitoraggio sperimentale avviato</string>
+
+    <string name="nido_alert_lost_pad">Il telefono non rileva più il seggiolino, che risultava occupato.</string>
+    <string name="nido_alert_lost_clip">Il telefono non rileva più la clip del seggiolino, che risultava chiusa.</string>
+    <string name="nido_alert_lost">Il telefono non rileva più il dispositivo del seggiolino.</string>
+    <string name="nido_alert_hardware">Il dispositivo del seggiolino segnala un allarme.</string>
+    <string name="nido_alert_pending">Il motivo dell\'allarme non risulta più, ma il rischio è ancora aperto. Verifica di persona.</string>
+    <string name="nido_alert_transit_pad">Il telefono non rileva più il seggiolino durante il viaggio. Controlla il bambino appena puoi fermarti. Se scendi senza che il seggiolino sia di nuovo rilevato, Nido proverà ad avvisarti con un allarme.</string>
+    <string name="nido_alert_transit_clip">Il telefono non rileva più la clip del seggiolino durante il viaggio. Controlla il bambino appena puoi fermarti. Se scendi senza che la clip sia di nuovo rilevata, Nido proverà ad avvisarti con un allarme.</string>
+    <string name="nido_alert_radio_off">Bluetooth spento durante il monitoraggio: riaccendilo o verifica il seggiolino.</string>
+    <string name="nido_alert_permission">Manca un permesso: il monitoraggio non è operativo. Verifica il seggiolino e apri Nido.</string>
+    <string name="nido_alert_degraded">Monitoraggio interrotto o limitato. Verifica il seggiolino.</string>
+    <string name="nido_alert_battery">Batteria del dispositivo del seggiolino scarica.</string>
+    <string name="nido_alert_path">Qualcosa sul telefono limita gli avvisi di Nido. Non farci affidamento e apri l\'app per i dettagli.</string>
+    <string name="nido_alert_session_pad">All\'avvio il sensore indicava la seduta occupata.</string>
+    <string name="nido_alert_session_clip">All\'avvio il sensore indicava la clip chiusa. Non prova che il bambino fosse seduto.</string>
+    <string name="nido_alert_session">Nido ha iniziato a seguire il dispositivo del seggiolino.</string>
+</resources>

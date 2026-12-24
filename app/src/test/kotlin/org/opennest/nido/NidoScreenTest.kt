@@ -102,7 +102,7 @@ class NidoScreenTest {
         shown(R.string.simulator_text)
         state = ui(incident())
         shown(R.string.critical_title)
-        shown(R.string.critical_silent)
+        shown(R.string.critical_sound)
     }
 
     @Test
@@ -114,6 +114,7 @@ class NidoScreenTest {
         shown(R.string.critical_title)
         shown(R.string.critical_acknowledged)
         missing(R.string.action_acknowledge)
+        missing(R.string.critical_sound) // la presa visione ferma il suono
     }
 
     @Test
