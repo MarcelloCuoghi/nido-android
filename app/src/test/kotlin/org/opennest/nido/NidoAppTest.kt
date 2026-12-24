@@ -128,6 +128,19 @@ class NidoAppTest {
         waitFor { runtime.alertTest.first { it == AlertTestState.Done(AlertTestReport(serviceRefused = true)) } }
     }
 
+    /** Il processo è terminato durante l'attesa: quello nuovo annulla l'allarme appena l'app si apre. */
+    @Test
+    fun `alert test after a restart`() {
+        readyForAlertTest()
+        armAlertTest()
+        val restarted = NidoRuntime(app)
+        waitFor { restarted.health.first { it.lastRecoveryAt != null } }
+        assertTrue(restarted.testRecord.dueAt != null)
+        restarted.appVisible.value = true
+        waitUntil { restarted.testRecord.dueAt == null }
+        assertEquals(AlertTestState.Idle, restarted.alertTest.value)
+    }
+
     /** AND-T21: dall'allarme al servizio e all'esito. Poi l'abilitazione ferma una prova in corso. */
     @Test
     fun `alert test`() {
