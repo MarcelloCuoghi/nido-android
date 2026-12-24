@@ -7,6 +7,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -68,8 +69,11 @@ class BleMonitoringTest {
         Synthetic.alarmPolicy, AuditIdentity("p", "test"),
     )
     private val transport = BleTransport(
-        scope, radio, BleTransportPolicy(operationTimeoutMs = 300, directTimeoutMs = 300, directAttempts = 2, linkLivenessMs = 200),
-        { pad }, diagnostics::add,
+        scope, radio,
+        BleTransportPolicy(
+            operationTimeoutMs = 300, directTimeoutMs = 300, directAttempts = 2, linkLivenessMs = 200, linkLivenessIdleMs = 1_000,
+        ),
+        { pad }, engine.snapshot.map { it.sessions.keys }, { System.nanoTime() / 1_000_000 }, {}, diagnostics::add,
     )
     private val runtime = MonitoringCoordinator(
         scope, engine, Config(), Platform(), transport, listOf(SimulatorAdapter(listOf(pad), readIntervalMs = 100)), clock,

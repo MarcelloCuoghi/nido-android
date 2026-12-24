@@ -99,6 +99,11 @@ sealed interface RuntimeDiagnostic {
     /** Il profilo `ON_CHANGE` non indica una prova di vitalità: una periferica bloccata resterebbe collegata (AND-017). */
     data class LivenessUnverified(val profileId: ProfileId) : RuntimeDiagnostic
 
+    /** Prova di vitalità partita con [latenessMs] di ritardo sulla cadenza a telefono sveglio (AND-T48). */
+    data class LivenessProbed(val latenessMs: Long) : RuntimeDiagnostic
+
+    data class LivenessAlarmFailed(val exceptionType: String) : RuntimeDiagnostic
+
     /** Il sistema ha lanciato un'eccezione invece di avviare l'operazione. */
     data class GattOperationFailed(val exceptionType: String) : RuntimeDiagnostic
 

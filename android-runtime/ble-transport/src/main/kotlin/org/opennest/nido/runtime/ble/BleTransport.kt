@@ -3,6 +3,9 @@ package org.opennest.nido.runtime.ble
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
@@ -24,10 +27,19 @@ data class BleTransportPolicy(
     /** Tentativi diretti consecutivi falliti, poi solo la richiesta persistente. */
     val directAttempts: Int,
     val linkLivenessMs: Long,
+    /** In sessione, intervallo massimo tra le prove con la CPU sospesa: lo copre un allarme di sistema (AND-025). */
+    val linkLivenessIdleMs: Long,
 ) {
     init {
         require(operationTimeoutMs > 0 && directTimeoutMs > 0 && directAttempts >= 0 && linkLivenessMs > 0)
+        require(linkLivenessIdleMs >= linkLivenessMs)
     }
+}
+
+/** Allarme di sistema che sveglia il telefono: quando scatta, chi lo riceve chiama [BleTransport.onWake]. Non lancia. */
+fun interface LivenessWakeUp {
+    /** Sostituisce l'allarme precedente; `null` lo toglie. */
+    fun set(delayMs: Long?)
 }
 
 /**
@@ -40,9 +52,62 @@ class BleTransport(
     private val driver: GattDriver,
     private val policy: BleTransportPolicy,
     private val profileOf: (DeviceId) -> DeviceProfile?,
+    /** Dispositivi con una sessione aperta: solo per loro si sveglia il telefono. */
+    inSession: Flow<Set<DeviceId>>,
+    /** Millisecondi dall'avvio del telefono, compreso il tempo con la CPU sospesa. */
+    private val now: () -> Long,
+    private val wakeUp: LivenessWakeUp,
     private val diagnostics: RuntimeDiagnostics = RuntimeDiagnostics.NONE,
 ) : DeviceTransport {
     private val directFailures = ConcurrentHashMap<DeviceId, Int>()
+
+    // Protetti da questo oggetto.
+    private val watched = mutableMapOf<DeviceId, GattSession>()
+    private var sessions = emptySet<DeviceId>()
+    private var armedFor: Long? = null
+
+    init {
+        scope.launch {
+            inSession.distinctUntilChanged().collect { ids ->
+                synchronized(this@BleTransport) { sessions = ids }
+                rearm()
+            }
+        }
+    }
+
+    /**
+     * Il telefono si è svegliato, per qualunque causa: le prove scadute partono subito (AND-025). Chi chiama tiene sveglia
+     * la CPU per il tempo di una prova; se fallisce, il resto spetta alle scadenze dell'engine. L'allarme successivo lo
+     * imposta la prova: quando scatta quello corrente, la prova è sempre scaduta.
+     */
+    fun onWake() = synchronized(this) { watched.values.toList() }.forEach { it.wake() }
+
+    /** Un solo allarme, per la prova più vicina. Ogni prova lo sposta avanti: a telefono sveglio non scatta. */
+    @Synchronized
+    private fun rearm() {
+        val next = watched.filterKeys { it in sessions }.values.mapNotNull { it.probedAt }.minOrNull()?.plus(policy.linkLivenessIdleMs)
+        if (next == armedFor && next != null) return
+        armedFor = next
+        wakeUp.set(next?.let { (it - now()).coerceAtLeast(0) })
+    }
+
+    private fun watch(deviceId: DeviceId, session: GattSession, probe: CharacteristicRef) {
+        session.watch(probe, policy.linkLivenessMs, now) { latenessMs ->
+            rearm()
+            report(RuntimeDiagnostic.LivenessProbed(latenessMs))
+        }
+        synchronized(this) { watched[deviceId] = session }
+        rearm()
+        session.lost.invokeOnCompletion {
+            synchronized(this) { watched.remove(deviceId, session) }
+            rearm()
+        }
+    }
+
+    /** Un difetto della diagnostica non deve fermare il runtime. */
+    private fun report(event: RuntimeDiagnostic) {
+        runCatching { diagnostics.report(event) }
+    }
 
     override suspend fun connect(deviceId: DeviceId): LinkConnection {
         val direct = (directFailures[deviceId] ?: 0) < policy.directAttempts
@@ -62,7 +127,7 @@ class BleTransport(
             throw e
         }
         directFailures.remove(deviceId)
-        livenessProbeOf(deviceId)?.let { session.watch(it, policy.linkLivenessMs) }
+        livenessProbeOf(deviceId)?.let { watch(deviceId, session, it) }
         return session
     }
 
@@ -71,7 +136,7 @@ class BleTransport(
         val profile = profileOf(deviceId) ?: return null
         if (profile.capabilities[profile.primarySignal]?.semantics?.updateMode != UpdateMode.ON_CHANGE) return null
         val probe = profile.transportRequirements.livenessProbe
-        if (probe == null) runCatching { diagnostics.report(RuntimeDiagnostic.LivenessUnverified(profile.profileId)) }
+        if (probe == null) report(RuntimeDiagnostic.LivenessUnverified(profile.profileId))
         return probe
     }
 }

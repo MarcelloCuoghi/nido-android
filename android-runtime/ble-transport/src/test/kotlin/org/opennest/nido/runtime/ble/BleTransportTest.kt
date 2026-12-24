@@ -2,6 +2,7 @@ package org.opennest.nido.runtime.ble
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -20,6 +21,7 @@ import org.opennest.core.api.LinkCause
 import org.opennest.core.api.StateOnConnect
 import org.opennest.core.api.UpdateMode
 import org.opennest.nido.runtime.coordinator.ConnectFailedException
+import org.opennest.nido.runtime.coordinator.LinkConnection
 import org.opennest.nido.runtime.coordinator.RuntimeDiagnostic
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -30,7 +32,96 @@ class BleTransportTest {
     private val diagnostics = mutableListOf<RuntimeDiagnostic>()
 
     private fun TestScope.transport(profile: DeviceProfile? = null) =
-        BleTransport(backgroundScope, driver, BleTransportPolicy(5_000, 30_000, 2, 60_000), { profile }, diagnostics::add)
+        BleTransport(
+            backgroundScope, driver, BleTransportPolicy(5_000, 30_000, 2, 60_000, 900_000), { profile },
+            sessions, { testScheduler.currentTime + suspendedMs }, { wakeUps += it }, diagnostics::add,
+        )
+
+    private val sessions = MutableStateFlow(emptySet<DeviceId>())
+    private val wakeUps = mutableListOf<Long?>()
+
+    /** Tempo passato con la CPU sospesa: i timer non lo contano. */
+    private var suspendedMs = 0L
+
+    private suspend fun TestScope.watched(transport: BleTransport, device: DeviceId = id): Pair<LinkConnection, ManualClient> {
+        driver.onOpen = { it.events.onConnection(true, STATUS_OK) }
+        val connection = transport.connect(device)
+        val client = driver.clients.last()
+        client.refuse = null
+        launch { connection.link.services() }
+        runCurrent()
+        client.found()
+        runCurrent()
+        client.started.clear()
+        return connection to client
+    }
+
+    @Test
+    fun `AND-025 after a suspension the probe starts at the wake up and finds a frozen peripheral`() = runTest {
+        sessions.value = setOf(id)
+        val transport = transport(profile(UpdateMode.ON_CHANGE, REF))
+        val (connection, client) = watched(transport)
+        assertEquals(900_000L, wakeUps.last())
+        transport.onWake()
+        runCurrent()
+        assertTrue("non ancora scaduta", client.started.isEmpty())
+
+        suspendedMs = 900_000
+        runCurrent()
+        assertTrue("i timer sono fermi", client.started.isEmpty())
+        transport.onWake()
+        runCurrent()
+        assertEquals(listOf("read a"), client.started)
+        assertEquals("il prossimo allarme parte da questa prova", 900_000L, wakeUps.last())
+        assertFalse("nessun allarme immediato inutile", 0L in wakeUps)
+        assertTrue(RuntimeDiagnostic.LivenessProbed(840_000) in diagnostics)
+        advanceTimeBy(5_001)
+        assertEquals(LinkCause.TIMEOUT, connection.lost.await())
+        assertEquals("nessun collegamento da provare", null, wakeUps.last())
+    }
+
+    @Test
+    fun `AND-025 a notification also starts a late probe`() = runTest {
+        val (connection, client) = watched(transport(profile(UpdateMode.ON_CHANGE, REF)))
+        suspendedMs = 600_000
+        client.events.onNotification(OTHER_REF, byteArrayOf(1))
+        runCurrent()
+        assertEquals(listOf("read a"), client.started)
+        connection.close()
+    }
+
+    @Test
+    fun `AND-025 while the phone is awake every probe moves the alarm forward`() = runTest {
+        sessions.value = setOf(id)
+        val (connection, client) = watched(transport(profile(UpdateMode.ON_CHANGE, REF)))
+        repeat(3) {
+            advanceTimeBy(60_000)
+            runCurrent()
+            client.events.onRead(REF, byteArrayOf(1), STATUS_OK)
+            runCurrent()
+        }
+        assertEquals(List(4) { 900_000L }, wakeUps.filterNotNull())
+        connection.close()
+    }
+
+    @Test
+    fun `AND-025 the phone is woken only during a session and for the earliest probe`() = runTest {
+        val transport = transport(profile(UpdateMode.ON_CHANGE, REF))
+        val (first, _) = watched(transport)
+        advanceTimeBy(10_000)
+        val (second, _) = watched(transport, DeviceId("other"))
+        assertTrue(wakeUps.all { it == null })
+
+        sessions.value = setOf(id, DeviceId("other"))
+        runCurrent()
+        assertEquals(890_000L, wakeUps.last())
+        first.close()
+        assertEquals("resta l'altro", 900_000L, wakeUps.last())
+        sessions.value = emptySet()
+        runCurrent()
+        assertEquals(null, wakeUps.last())
+        second.close()
+    }
 
     private fun profile(mode: UpdateMode, probe: CharacteristicRef?): DeviceProfile {
         val variant = SimulatorVariant("test", mode, StateOnConnect.READ_AVAILABLE, if (mode == UpdateMode.HEARTBEAT) 1_000 else null)

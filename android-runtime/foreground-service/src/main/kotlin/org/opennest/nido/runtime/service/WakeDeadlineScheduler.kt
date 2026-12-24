@@ -66,6 +66,11 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
     private var maySurvive = true
     private var used = false
 
+    /** Istante dell'ultimo allarme impostato, anche se già scattato; `null` se tolto. */
+    @get:Synchronized
+    internal var armedAt: Long? = null
+        private set
+
     fun canBeExact(): Boolean = alarms.canScheduleExactAlarms()
 
     /** `true` se esatto, `false` se non esatto (senza permesso, o se l'esatto fallisce), `null` se non impostato. */
@@ -79,13 +84,15 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
         maySurvive = true
         val at = SystemClock.elapsedRealtime() + delayMs
         val type = AlarmManager.ELAPSED_REALTIME_WAKEUP
+        armedAt = at
         if (exact && guarded { alarms.setExactAndAllowWhileIdle(type, at, intent()) }) return true
-        return if (guarded { alarms.setAndAllowWhileIdle(type, at, intent()) }) false else null
+        return if (guarded { alarms.setAndAllowWhileIdle(type, at, intent()) }) false else null.also { armedAt = null }
     }
 
     @Synchronized
     fun cancel() {
         used = true
+        armedAt = null
         if (maySurvive && guarded { alarms.cancel(intent()) }) maySurvive = false
     }
 
@@ -106,12 +113,47 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
         false
     }
 
-    private fun intent(): PendingIntent = PendingIntent.getBroadcast(
-        context,
-        0,
-        Intent(context, DeadlineAlarmReceiver::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
+    private fun intent() = wakeIntent(context, requestCode = 0)
+}
+
+/** [requestCode] distingue allarmi indipendenti verso lo stesso receiver. */
+private fun wakeIntent(context: Context, requestCode: Int): PendingIntent = PendingIntent.getBroadcast(
+    context,
+    requestCode,
+    Intent(context, DeadlineAlarmReceiver::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+)
+
+/**
+ * Allarme di sistema della prova di vitalità (AND-025). Le scadenze dell'engine hanno la precedenza:
+ * - non è mai esatto. In AOSP gli allarmi non esatti hanno in Doze una quota propria, più bassa: con il permesso di
+ *   allarme esatto la prova non consuma quella delle scadenze. Senza permesso la quota è la stessa per entrambe;
+ * - se una scadenza cade entro [joinMs] dopo la prova, la prova aspetta il suo allarme.
+ *
+ * Arriva a [DeadlineAlarmReceiver] come le scadenze: ogni risveglio serve a entrambe.
+ */
+class LivenessAlarm(
+    private val context: Context,
+    private val deadlines: DeadlineAlarm,
+    private val joinMs: Long,
+    private val diagnostics: (RuntimeDiagnostic) -> Unit,
+) {
+    private val alarms = context.getSystemService(AlarmManager::class.java)
+
+    /** `null` toglie l'allarme. */
+    fun set(delayMs: Long?) {
+        try {
+            val intent = wakeIntent(context, requestCode = 1)
+            if (delayMs == null) return alarms.cancel(intent)
+            val at = SystemClock.elapsedRealtime() + delayMs
+            val deadline = deadlines.armedAt
+            // Resta impostato, solo più tardi: la scadenza potrebbe essere annullata.
+            val shifted = if (deadline != null && deadline in at..at + joinMs) at + joinMs else at
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, shifted, intent)
+        } catch (e: RuntimeException) {
+            diagnostics(RuntimeDiagnostic.LivenessAlarmFailed(e.javaClass.simpleName))
+        }
+    }
 }
 
 /**
