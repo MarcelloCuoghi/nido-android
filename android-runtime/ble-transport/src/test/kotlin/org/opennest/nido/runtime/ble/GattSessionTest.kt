@@ -72,6 +72,24 @@ class GattSessionTest {
         assertTrue(b.await() is GattResult.Ok)
     }
 
+    /** Prova di vitalità e adattatore possono scrivere lo stesso UUID in modi diversi. */
+    @Test
+    fun `the spelling of a uuid does not lose notifications`() = runTest {
+        val (session, client) = ready()
+        val lower = CharacteristicRef("0000abca-1111-2222-3333-444455556666", "0000abcb-1111-2222-3333-444455556666")
+        val upper = CharacteristicRef(lower.serviceUuid.uppercase(), lower.characteristicUuid.uppercase())
+        val values = async { session.notifications(upper).toList() }
+        runCurrent()
+        client.events.onSubscription(lower, STATUS_OK)
+        val read = async { session.read(lower) }
+        runCurrent()
+        client.events.onRead(lower, byteArrayOf(1), STATUS_OK)
+        assertTrue(read.await() is GattResult.Ok)
+        client.events.onNotification(lower, byteArrayOf(2))
+        client.events.onConnection(false, 0x08)
+        assertEquals(1, values.await().size)
+    }
+
     @Test
     fun `an unrelated callback does not complete the operation`() = runTest {
         val (session, client) = ready()

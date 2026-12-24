@@ -6,6 +6,7 @@ import org.opennest.core.api.GattFailure
 import org.opennest.core.api.GattServiceInfo
 import org.opennest.core.api.LinkCause
 import org.opennest.core.api.WriteMode
+import java.util.UUID
 
 /** Radio del telefono, senza regole proprie: coda, tempi e cause stanno in [GattSession]. */
 fun interface GattDriver {
@@ -36,7 +37,17 @@ interface GattClient {
     fun close()
 }
 
-/** `status` è il codice grezzo della piattaforma; 0 = riuscito. I valori ricevuti sono copie. */
+/** UUID in forma canonica (`UUID.toString`): lo stesso UUID scritto in modi diversi è la stessa caratteristica. */
+internal fun CharacteristicRef.canonical() = CharacteristicRef(canonicalUuid(serviceUuid), canonicalUuid(characteristicUuid))
+
+/** Un testo che non è un UUID resta com'è: il driver non lo troverà. */
+private fun canonicalUuid(text: String): String = try {
+    UUID.fromString(text).toString()
+} catch (_: IllegalArgumentException) {
+    text
+}
+
+/** [GattSession] passa al driver solo riferimenti in forma canonica e nella stessa forma li aspetta qui. `status` è il codice grezzo della piattaforma; 0 = riuscito. I valori ricevuti sono copie. */
 interface GattEvents {
     fun onConnection(connected: Boolean, status: Int)
 

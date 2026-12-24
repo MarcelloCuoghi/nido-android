@@ -25,11 +25,12 @@ import org.opennest.core.api.WriteMode
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import java.util.UUID
 
 /** Traduzione da e verso le API di Android. Con le ombre di Robolectric: non dice nulla di una radio vera. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31, 36])
+@Config(sdk = [31, 36], shadows = [RecordingGatt::class, RecordingDevice::class])
 class AndroidGattDriverTest {
     private val events = Recorder()
     private val context = ApplicationProvider.getApplicationContext<Context>()
@@ -40,7 +41,12 @@ class AndroidGattDriverTest {
     private val service = BluetoothGattService(SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
     private val state = characteristic(1, BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY)
     private val command = characteristic(2, BluetoothGattCharacteristic.PROPERTY_WRITE)
+    @Suppress("unused")
     private val indicated = characteristic(3, BluetoothGattCharacteristic.PROPERTY_INDICATE)
+    @Suppress("unused")
+    private val fast = characteristic(4, BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)
+    @Suppress("unused")
+    private val both = characteristic(5, BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_NOTIFY)
     private lateinit var client: GattClient
     private lateinit var gatt: BluetoothGatt
     private val callback: BluetoothGattCallback get() = shadowOf(gatt).gattCallback
@@ -51,7 +57,7 @@ class AndroidGattDriverTest {
             service.addCharacteristic(it)
         }
 
-    private fun ref(n: Int) = CharacteristicRef(SERVICE.toString().uppercase(), uuid(n).toString().uppercase())
+    private fun ref(n: Int) = CharacteristicRef(SERVICE.toString(), uuid(n).toString())
 
     @Before
     fun open() {
@@ -61,7 +67,12 @@ class AndroidGattDriverTest {
         gatt.connect()
         assertNull(client.discoverServices())
         events.log.clear()
+        recording().calls.clear()
     }
+
+    private fun recording(): RecordingGatt = Shadow.extract(gatt)
+
+    private fun recordingDevice(): RecordingDevice = Shadow.extract(device)
 
     private fun driver(deviceOf: (DeviceId) -> BluetoothDevice?) =
         AndroidGattDriver(context, deviceOf)
@@ -79,15 +90,56 @@ class AndroidGattDriverTest {
     @Test
     fun `services are listed`() {
         callback.onServicesDiscovered(gatt, 0)
-        assertEquals(listOf(GattServiceInfo(SERVICE.toString(), listOf(1, 2, 3).map { uuid(it).toString() })), events.services)
+        assertEquals(listOf(GattServiceInfo(SERVICE.toString(), listOf(1, 2, 3, 4, 5).map { uuid(it).toString() })), events.services)
     }
 
-    /** Il riferimento torna come è stato chiesto, anche con una grafia diversa: altrimenti la sessione lo ignorerebbe. */
     @Test
-    fun `callbacks carry the reference used by the caller`() {
-        client.read(ref(1))
-        client.write(ref(2), byteArrayOf(5), WriteMode.WITH_RESPONSE)
-        events.log.clear()
+    fun `the request is persistent only when asked and always low energy`() {
+        driver { device }.open(DeviceId("d"), false, events)
+        assertEquals(listOf(true to BluetoothDevice.TRANSPORT_LE, false to BluetoothDevice.TRANSPORT_LE), recordingDevice().requests)
+    }
+
+    @Test
+    fun `reads and writes reach the radio with their value and type`() {
+        assertNull(client.read(ref(1)))
+        assertNull(client.write(ref(2), byteArrayOf(5), WriteMode.WITH_RESPONSE))
+        assertNull(client.write(ref(4), byteArrayOf(6), WriteMode.WITHOUT_RESPONSE))
+        assertNull(client.readRssi())
+        assertEquals(listOf("read 1", "write 2 [5] type 2", "write 4 [6] type 1", "rssi"), recording().calls)
+        // Il campo che il sistema rilegge se ripete la scrittura dopo l'autenticazione.
+        assertEquals(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT, command.writeType)
+        recording().accept = false
+        assertEquals(GattFailure.OTHER, client.read(ref(1)))
+        assertEquals(
+            if (Build.VERSION.SDK_INT >= 33) GattFailure.BUSY else GattFailure.OTHER,
+            client.write(ref(2), byteArrayOf(5), WriteMode.WITH_RESPONSE),
+        )
+    }
+
+    /** Prima di API 33 valore scritto e valore ricevuto condividono un campo. */
+    @Test
+    fun `a characteristic that also notifies is not written before API 33`() {
+        val expected = if (Build.VERSION.SDK_INT >= 33) null else GattFailure.OTHER
+        assertEquals(expected, client.write(ref(5), byteArrayOf(1), WriteMode.WITH_RESPONSE))
+    }
+
+    @Test
+    fun `an ambiguous reference is refused`() {
+        characteristic(1, BluetoothGattCharacteristic.PROPERTY_READ)
+        assertEquals(GattFailure.OTHER, client.read(ref(1)))
+    }
+
+    @Test
+    fun `a connection that arrives after closing is closed again`() {
+        client.close()
+        recording().calls.clear()
+        callback.onConnectionStateChange(gatt, 0, BluetoothProfile.STATE_CONNECTED)
+        assertEquals(listOf("disconnect", "close"), recording().calls)
+        assertTrue(events.log.isEmpty())
+    }
+
+    @Test
+    fun `callbacks carry the canonical reference`() {
         deliver(state, byteArrayOf(7), read = true)
         deliver(state, byteArrayOf(8), read = false)
         callback.onCharacteristicWrite(gatt, command, 3)
@@ -124,21 +176,20 @@ class AndroidGattDriverTest {
 
     @Test
     fun `notifications and indications write the matching descriptor value`() {
-        shadowOf(gatt).allowCharacteristicNotification(state)
-        shadowOf(gatt).allowCharacteristicNotification(indicated)
         assertNull(client.setNotifications(ref(1), true))
-        assertEquals(listOf<Byte>(1, 0), shadowOf(gatt).latestWrittenBytes.toList())
         assertNull(client.setNotifications(ref(3), true))
-        assertEquals(listOf<Byte>(2, 0), shadowOf(gatt).latestWrittenBytes.toList())
         assertNull(client.setNotifications(ref(1), false))
-        assertEquals(listOf<Byte>(0, 0), shadowOf(gatt).latestWrittenBytes.toList())
+        assertEquals(
+            listOf("local 1 true", "cccd 1 [1, 0]", "local 3 true", "cccd 3 [2, 0]", "local 1 false", "cccd 1 [0, 0]"),
+            recording().calls,
+        )
     }
 
     @Test
     fun `closing releases the radio and a missing association does not start`() {
         client.close()
         client.close()
-        assertTrue(shadowOf(gatt).isClosed)
+        assertEquals(listOf("disconnect", "close"), recording().calls.take(2))
         assertTrue(runCatching { driver { null }.open(DeviceId("d"), true, events) }.exceptionOrNull() is IllegalStateException)
     }
 

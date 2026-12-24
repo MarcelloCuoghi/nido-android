@@ -117,30 +117,32 @@ internal class GattSession(
     override suspend fun services(): List<GattServiceInfo> = enqueue(needsServices = false) { discovered() }.valueOrNull().orEmpty()
 
     override suspend fun read(ref: CharacteristicRef): GattResult<ByteArray> =
-        enqueue { run(Kind.READ, ref) { it.read(ref) } }
+        ref.canonical().let { key -> enqueue { run(Kind.READ, key) { it.read(key) } } }
 
     override suspend fun write(ref: CharacteristicRef, value: ByteArray, mode: WriteMode): GattResult<Unit> {
+        val key = ref.canonical()
         val copy = value.copyOf()
-        return enqueue { run(Kind.WRITE, ref) { it.write(ref, copy, mode) } }
+        return enqueue { run(Kind.WRITE, key) { it.write(key, copy, mode) } }
     }
 
     /** Una sola raccolta per caratteristica alla volta. */
     override fun notifications(ref: CharacteristicRef): Flow<ByteArray> = flow {
+        val key = ref.canonical()
         // Registrata prima di attivare il CCCD: la prima notifica può precedere la conferma.
         val values = Channel<ByteArray>(Channel.UNLIMITED)
         synchronized(lock) {
             if (ended) return@flow
-            check(ref !in subscriptions) { "notifiche già attive" }
-            subscriptions[ref] = values
+            check(key !in subscriptions) { "notifiche già attive" }
+            subscriptions[key] = values
         }
         try {
-            val result = enqueue { run<Unit>(Kind.SUBSCRIBE, ref) { it.setNotifications(ref, true) } }
+            val result = enqueue { run<Unit>(Kind.SUBSCRIBE, key) { it.setNotifications(key, true) } }
             // A collegamento caduto si consegnano comunque le notifiche già arrivate.
             if (result is GattResult.Failed && result.reason != GattFailure.LINK_LOST && !lost.isCompleted) throw GattSubscriptionException(result.reason)
             for (value in values) emit(value)
         } finally {
-            val active = synchronized(lock) { subscriptions.remove(ref, values) }
-            if (active) unsubscribe(ref)
+            val active = synchronized(lock) { subscriptions.remove(key, values) }
+            if (active) unsubscribe(key)
         }
     }
 

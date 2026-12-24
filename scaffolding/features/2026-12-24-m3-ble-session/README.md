@@ -40,6 +40,8 @@ Ogni passo è una PR a sé.
 | 2026-12-24 | Nessun valore predefinito per i tempi | §16: `linkLivenessMs` è da misurare |
 | 2026-12-24 | Il driver riceve da fuori la corrispondenza tra `DeviceId` e `BluetoothDevice` | L'associazione salvata dipende da M2; l'indirizzo non entra nella diagnostica (AND-T40) |
 | 2026-12-24 | Resta `connectGatt` con `TRANSPORT_LE` | È deprecato solo da API 37; compiliamo con 36 |
+| 2026-12-24 | Un UUID presente più volte viene rifiutato | Scegliere il primo leggerebbe in silenzio il sensore sbagliato |
+| 2026-12-24 | Prima di API 33 non si scrive su una caratteristica che invia anche notifiche | Il sistema usa lo stesso campo per i due valori: un comando potrebbe sembrare una lettura del sensore. Da rivedere se un adattatore reale ne ha bisogno |
 
 ## Questioni aperte
 
