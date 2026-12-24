@@ -313,7 +313,7 @@ class AlertTestTest {
             late.onAlarm()
             assertEquals(AlertTestState.Done(AlertTestReport(alarmMissed = true)), late.state.value)
         }
-        assertTrue(delivery.sent.isEmpty())
+        assertTrue(delivery.of(IntentKind.ALERT).isEmpty())
         assertFalse(true in saved)
     }
 
@@ -329,12 +329,24 @@ class AlertTestTest {
         assertFalse(true in saved)
     }
 
+    /** Con un dispositivo abilitato un allarme vero può confondere le risposte (AND-T21 f). */
+    @Test
+    fun `AND-T21 enabling a device while the questions are open voids the test`() = runTest {
+        val test = ringing()
+        openApp()
+        test.cancel()
+        assertEquals(AlertTestState.Idle, test.state.value)
+        test.answer(ALL)
+        assertFalse(true in saved)
+    }
+
     /** Il processo è terminato durante l'attesa. */
     @Test
     fun `a new process never leaves the alarm behind`() = runTest {
         phone.appVisible.value = false
         newTest().resume() // nessuna prova in attesa
         runCurrent()
+        assertEquals("notifica rimasta", listOf(SYSTEM_NOTIFICATION), delivery.of(IntentKind.ALERT_STOP).map { it.channel })
         phone.arm(30_000)
         val early = newTest()
         early.resume()

@@ -175,9 +175,11 @@ internal class AlertTest(
 
     /**
      * Da chiamare all'avvio del processo, prima di [onAlarm]. Se il processo è terminato durante l'attesa, all'apertura
-     * dell'app la prova si chiude: non deve suonare quando nessuno se l'aspetta più.
+     * dell'app la prova si chiude: non deve suonare quando nessuno se l'aspetta più. Se è terminato mentre suonava, toglie la
+     * notifica rimasta.
      */
     suspend fun resume() = lock.withLock {
+        delivery.execute(intent(IntentKind.ALERT_STOP, sequence++, DeliveryChannel.SYSTEM_NOTIFICATION))
         if (phone.dueAt == null) return@withLock
         arming = scope.launch {
             phone.appVisible.first { it }
@@ -187,14 +189,16 @@ internal class AlertTest(
         }
     }
 
-    /** Rinuncia, o monitoraggio che si abilita: al ritorno nulla suona più. */
+    /** Rinuncia, o monitoraggio che si abilita: al ritorno nulla suona più. Una prova senza risposte resta non superata. */
     suspend fun cancel() = lock.withLock {
         arming?.cancelAndJoin()
         phone.disarm()
         job?.cancelAndJoin()
         job = null
-        val current = mutableState.value
-        if (current == AlertTestState.Armed || current == AlertTestState.Running) mutableState.value = AlertTestState.Idle
+        when (mutableState.value) {
+            AlertTestState.Armed, AlertTestState.Running, is AlertTestState.Asking -> mutableState.value = AlertTestState.Idle
+            AlertTestState.Idle, is AlertTestState.Invalid, is AlertTestState.Done -> Unit
+        }
     }
 
     /** L'allarme può arrivare in un processo nuovo, che non ricorda di averlo impostato. Ritorna a servizio avviato. */
