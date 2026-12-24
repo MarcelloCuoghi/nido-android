@@ -83,8 +83,7 @@ class AndroidGattDriverTest {
         callback.onConnectionStateChange(gatt, 0, BluetoothProfile.STATE_DISCONNECTING)
         callback.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
         callback.onServiceChanged(gatt)
-        callback.onReadRemoteRssi(gatt, -60, 133)
-        assertEquals(listOf("connection true 0", "connection false 8", "changed", "rssi 133"), events.log)
+        assertEquals(listOf("connection true 0", "connection false 8", "changed"), events.log)
     }
 
     @Test
@@ -104,8 +103,7 @@ class AndroidGattDriverTest {
         assertNull(client.read(ref(1)))
         assertNull(client.write(ref(2), byteArrayOf(5), WriteMode.WITH_RESPONSE))
         assertNull(client.write(ref(4), byteArrayOf(6), WriteMode.WITHOUT_RESPONSE))
-        assertNull(client.readRssi())
-        assertEquals(listOf("read 1", "write 2 [5] type 2", "write 4 [6] type 1", "rssi"), recording().calls)
+        assertEquals(listOf("read 1", "write 2 [5] type 2", "write 4 [6] type 1"), recording().calls)
         // Il campo che il sistema rilegge se ripete la scrittura dopo l'autenticazione.
         assertEquals(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT, command.writeType)
         recording().accept = false
@@ -215,10 +213,6 @@ class AndroidGattDriverTest {
 
         override fun onSubscription(ref: CharacteristicRef, status: Int) {
             log += "subscription $ref $status"
-        }
-
-        override fun onRssi(status: Int) {
-            log += "rssi $status"
         }
 
         override fun onNotification(ref: CharacteristicRef, value: ByteArray) {

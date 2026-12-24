@@ -4,11 +4,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
+import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
+import org.opennest.core.api.DeviceProfile
 import org.opennest.core.api.LinkCause
+import org.opennest.core.api.UpdateMode
 import org.opennest.nido.runtime.coordinator.ConnectFailedException
 import org.opennest.nido.runtime.coordinator.DeviceTransport
 import org.opennest.nido.runtime.coordinator.LinkConnection
+import org.opennest.nido.runtime.coordinator.RuntimeDiagnostic
 import org.opennest.nido.runtime.coordinator.RuntimeDiagnostics
 import java.util.concurrent.ConcurrentHashMap
 
@@ -35,14 +39,13 @@ class BleTransport(
     private val scope: CoroutineScope,
     private val driver: GattDriver,
     private val policy: BleTransportPolicy,
-    private val probeOf: (DeviceId) -> LivenessProbe,
+    private val profileOf: (DeviceId) -> DeviceProfile?,
     private val diagnostics: RuntimeDiagnostics = RuntimeDiagnostics.NONE,
 ) : DeviceTransport {
     private val directFailures = ConcurrentHashMap<DeviceId, Int>()
 
     override suspend fun connect(deviceId: DeviceId): LinkConnection {
         val direct = (directFailures[deviceId] ?: 0) < policy.directAttempts
-        val probe = probeOf(deviceId)
         val session = GattSession(scope, policy.operationTimeoutMs, diagnostics)
         try {
             session.opened(driver.open(deviceId, autoConnect = !direct, session))
@@ -59,7 +62,16 @@ class BleTransport(
             throw e
         }
         directFailures.remove(deviceId)
-        session.watch(probe, policy.linkLivenessMs)
+        livenessProbeOf(deviceId)?.let { session.watch(it, policy.linkLivenessMs) }
         return session
+    }
+
+    /** Solo per `ON_CHANGE`: gli altri modi di aggiornamento provano già da soli che la periferica risponde (RFC-005 §7.4). */
+    private fun livenessProbeOf(deviceId: DeviceId): CharacteristicRef? {
+        val profile = profileOf(deviceId) ?: return null
+        if (profile.capabilities[profile.primarySignal]?.semantics?.updateMode != UpdateMode.ON_CHANGE) return null
+        val probe = profile.transportRequirements.livenessProbe
+        if (probe == null) runCatching { diagnostics.report(RuntimeDiagnostic.LivenessUnverified(profile.profileId)) }
+        return probe
     }
 }

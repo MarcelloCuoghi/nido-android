@@ -29,15 +29,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Notifiche non attivate: il flusso non deve finire come se il collegamento fosse caduto. */
 class GattSubscriptionException(reason: GattFailure) : Exception("notifiche non attivate: $reason")
 
-/** Prova di vitalità (AND-017). */
-sealed interface LivenessProbe {
-    /** Risponde il controller del telefono: scopre un collegamento locale morto, non una periferica bloccata. */
-    data object Rssi : LivenessProbe
-
-    /** Risponde la periferica. */
-    data class Read(val ref: CharacteristicRef) : LivenessProbe
-}
-
 /**
  * Un tentativo di connessione e il collegamento che ne nasce: una sola operazione GATT alla volta, ognuna con un limite di
  * tempo (AND-014). Dopo la fine non torna più attiva e gli eventi in ritardo non hanno effetto.
@@ -51,7 +42,7 @@ internal class GattSession(
     private val operationTimeoutMs: Long,
     private val diagnostics: RuntimeDiagnostics,
 ) : GattLink, LinkConnection, GattEvents {
-    private enum class Kind { DISCOVER, READ, WRITE, SUBSCRIBE, RSSI }
+    private enum class Kind { DISCOVER, READ, WRITE, SUBSCRIBE }
 
     private class Operation(val kind: Kind, val ref: CharacteristicRef?) {
         val done = CompletableDeferred<GattResult<Any>>()
@@ -157,18 +148,15 @@ internal class GattSession(
 
     // --- Vitalità ---
 
-    /** Una prova ogni [intervalMs] finché il collegamento è aperto; se fallisce lo chiude con `TIMEOUT` (AND-017). */
-    fun watch(probe: LivenessProbe, intervalMs: Long) {
+    /** Legge [probe] ogni [intervalMs] finché il collegamento è aperto; se fallisce lo chiude con `TIMEOUT` (AND-017). */
+    fun watch(probe: CharacteristicRef, intervalMs: Long) {
         val job = scope.launch {
             delay(intervalMs)
             while (true) {
                 // L'intervallo si conta dall'inizio della prova: attesa in coda e risposta non lo allungano.
                 coroutineScope {
                     launch { delay(intervalMs) }
-                    val result = when (probe) {
-                        LivenessProbe.Rssi -> enqueue(needsServices = false) { run<Unit>(Kind.RSSI, null) { it.readRssi() } }
-                        is LivenessProbe.Read -> read(probe.ref)
-                    }
+                    val result = read(probe)
                     if (result is GattResult.Failed) end(LinkCause.TIMEOUT, result.platformStatus)
                 }
             }
@@ -272,8 +260,6 @@ internal class GattSession(
     override fun onWrite(ref: CharacteristicRef, status: Int) = complete(Kind.WRITE, ref, status, Unit)
 
     override fun onSubscription(ref: CharacteristicRef, status: Int) = complete(Kind.SUBSCRIBE, ref, status, Unit)
-
-    override fun onRssi(status: Int) = complete(Kind.RSSI, null, status, Unit)
 
     override fun onNotification(ref: CharacteristicRef, value: ByteArray) {
         synchronized(lock) { subscriptions[ref] }?.trySend(value)

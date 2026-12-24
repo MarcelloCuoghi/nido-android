@@ -30,9 +30,6 @@ class RecordingGatt : ShadowBluetoothGatt() {
     @Implementation
     override fun readCharacteristic(characteristic: BluetoothGattCharacteristic) = record("read ${characteristic.number()}")
 
-    @Implementation
-    override fun readRemoteRssi() = record("rssi")
-
     @Implementation(maxSdk = 32)
     @Suppress("DEPRECATION")
     override fun writeCharacteristic(characteristic: BluetoothGattCharacteristic) =

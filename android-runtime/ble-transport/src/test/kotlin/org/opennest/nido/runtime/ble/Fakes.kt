@@ -39,7 +39,6 @@ class ManualClient(val autoConnect: Boolean, val events: GattEvents) : GattClien
     override fun read(ref: CharacteristicRef) = start("read ${ref.characteristicUuid}")
     override fun write(ref: CharacteristicRef, value: ByteArray, mode: WriteMode) = start("write ${ref.characteristicUuid}")
     override fun setNotifications(ref: CharacteristicRef, enabled: Boolean) = start("notify ${ref.characteristicUuid} $enabled")
-    override fun readRssi() = start("rssi")
     override fun close() {
         closed++
     }
@@ -140,8 +139,6 @@ class SimulatedRadio(private val scope: CoroutineScope) : GattDriver {
             }
             events.onSubscription(ref, STATUS_OK)
         }
-
-        override fun readRssi() = answer { events.onRssi(STATUS_OK) }
 
         override fun close() {
             job.cancel()
