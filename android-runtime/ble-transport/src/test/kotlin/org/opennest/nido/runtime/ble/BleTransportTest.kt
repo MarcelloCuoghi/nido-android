@@ -249,13 +249,14 @@ class BleTransportTest {
         sessions.value = setOf(id)
         val transport = transport(beat)
         val (connection, client) = beating(transport)
-        assertEquals(listOf(20_000L), wakeUps.filterNotNull())
+        assertEquals("la sottoscrizione anticipa l'allarme", listOf(900_000L, 20_000L), wakeUps.filterNotNull())
+        wakeUps.clear()
         advanceTimeBy(500)
         client.events.onNotification(REF, byteArrayOf(1))
-        assertEquals("spostamento troppo piccolo", 1, wakeUps.filterNotNull().size)
+        assertTrue("spostamento troppo piccolo", wakeUps.isEmpty())
         advanceTimeBy(5_000)
         client.events.onNotification(REF, byteArrayOf(1))
-        assertEquals(listOf(20_000L, 20_000L), wakeUps.filterNotNull())
+        assertEquals(listOf(20_000L), wakeUps.filterNotNull())
         advanceTimeBy(500)
         client.events.onNotification(REF, byteArrayOf(1))
 
@@ -276,22 +277,48 @@ class BleTransportTest {
     }
 
     @Test
-    fun `AND-026 without a subscription nobody is expected to talk`() = runTest {
+    fun `AND-026 without a subscription a read tells a quiet peripheral from a dead one`() = runTest {
         sessions.value = setOf(id)
-        val (connection, client) = watched(transport(beat))
-        advanceTimeBy(100_000)
-        assertFalse(connection.lost.isCompleted)
-        val collecting = launch { connection.link.notifications(REF).collect {} }
+        val transport = transport(beat)
+        val (connection, client) = watched(transport)
+        assertEquals("cadenza della prova di vitalità", 900_000L, wakeUps.last())
+        launch { connection.link.read(OTHER_REF) }
         runCurrent()
-        client.events.onSubscription(REF, STATUS_OK)
-        advanceTimeBy(19_000)
-        assertFalse("si conta da qui", connection.lost.isCompleted)
-        collecting.cancel()
+        client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+        repeat(3) {
+            client.started.clear()
+            advanceTimeBy(20_001)
+            assertEquals(listOf("read b"), client.started)
+            client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+            runCurrent()
+            assertFalse(connection.lost.isCompleted)
+        }
+        suspendedMs = 900_000
+        transport.onWake()
         runCurrent()
-        client.events.onSubscription(REF, STATUS_OK)
-        advanceTimeBy(100_000)
-        assertFalse(connection.lost.isCompleted)
-        connection.close()
+        advanceTimeBy(5_001)
+        assertTrue("nessuna risposta", connection.lost.isCompleted)
+        assertEquals(LinkCause.TIMEOUT, connection.lost.await())
+    }
+
+    /** La sottoscrizione è stata rifiutata o è finita: senza una lettura riuscita vale il silenzio. */
+    @Test
+    fun `AND-026 a link without data and without a known read is closed`() = runTest {
+        val (connection, _) = watched(transport(beat))
+        advanceTimeBy(20_001)
+        assertTrue(connection.lost.isCompleted)
+    }
+
+    @Test
+    fun `AND-026 while subscribed a silence closes without a read`() = runTest {
+        val (connection, client) = beating(transport(beat))
+        launch { connection.link.read(OTHER_REF) }
+        runCurrent()
+        client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+        client.started.clear()
+        advanceTimeBy(20_001)
+        assertTrue(connection.lost.isCompleted)
+        assertTrue(client.started.none { it.startsWith("read") })
     }
 
     @Test

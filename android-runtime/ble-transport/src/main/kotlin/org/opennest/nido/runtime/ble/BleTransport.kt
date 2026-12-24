@@ -136,7 +136,10 @@ class BleTransport(
         session.watchSilence(silenceMs, now, onTraffic = { rearm(minStepMs = silenceMs / REARM_STEPS) }) { silentMs ->
             report(RuntimeDiagnostic.HeartbeatSilent(silentMs))
         }
-        follow(deviceId, Watched(session) { session.heardAt?.plus(silenceMs) })
+        follow(deviceId, Watched(session) {
+            // Senza sottoscrizioni serve solo una prova, con la cadenza di AND-025.
+            session.heardAt?.plus(if (session.isListening) silenceMs else maxOf(silenceMs, policy.linkLivenessIdleMs))
+        })
     }
 
     private fun follow(deviceId: DeviceId, link: Watched) {

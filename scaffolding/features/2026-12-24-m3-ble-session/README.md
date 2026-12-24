@@ -43,7 +43,7 @@ Ogni passo è una PR a sé.
 | 2026-12-24 | L'allarme della prova si distingue da quello delle scadenze: l'allarme di riserva parte solo con il secondo | Se il processo parte per la prova, la scadenza può essere ancora impostata e la riserva la ritarderebbe |
 | 2026-12-24 | Ogni prova sposta avanti l'allarme | A telefono sveglio non scatta mai e non consuma quota |
 | 2026-12-24 | Senza un `heartbeatSilenceMs` nei limiti di AND-026 un profilo `HEARTBEAT` non si collega | Un collegamento morto non rilevato sarebbe peggio |
-| 2026-12-24 | Il silenzio si conta solo con una sottoscrizione attiva | Con un firmware non supportato Nido non si iscrive: chiuderebbe di continuo un collegamento che funziona, fino all'allarme critico |
+| 2026-12-24 | Senza sottoscrizioni attive, allo scadere del silenzio si ripete l'ultima lettura riuscita prima di chiudere | Con un firmware non supportato Nido non si iscrive: chiuderebbe di continuo un collegamento che funziona, fino all'allarme critico. Una periferica che non risponde si rileva comunque |
 | 2026-12-24 | I dati ricevuti spostano avanti l'allarme del silenzio, a passi di un decimo del limite | Finché arrivano non scatta e non consuma quota. Se scatta poco prima della scadenza si reimposta |
 | 2026-12-24 | Nessun valore predefinito per i tempi | §16: `linkLivenessMs` è da misurare |
 | 2026-12-24 | Il driver riceve da fuori la corrispondenza tra `DeviceId` e `BluetoothDevice` | L'associazione salvata dipende da M2; l'indirizzo non entra nella diagnostica (AND-T40) |
