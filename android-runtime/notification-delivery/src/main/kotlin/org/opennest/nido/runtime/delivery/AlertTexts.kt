@@ -2,9 +2,13 @@ package org.opennest.nido.runtime.delivery
 
 import org.opennest.core.api.AlarmIntent
 import org.opennest.core.api.AlarmLevel
+import org.opennest.core.api.IncidentId
 import org.opennest.core.api.IntentKind
 import org.opennest.core.api.MonitoringClass
 import org.opennest.core.api.ReasonCode
+
+/** Incidente finto del test d'avviso (RFC-005 §9.5): il Core non lo conosce e non può crearne uno con questo nome. */
+val ALERT_TEST_INCIDENT: IncidentId = IncidentId("nido-alert-test")
 
 internal data class AlertText(val title: Int, val body: Int)
 
@@ -25,6 +29,7 @@ internal fun textOf(intent: AlarmIntent, monitoringClass: MonitoringClass?): Ale
     }
     val reasons = intent.reasons
     return when {
+        intent.incidentId == ALERT_TEST_INCIDENT -> AlertText(R.string.nido_alert_title_test, R.string.nido_alert_test)
         intent.kind == IntentKind.SESSION_CONFIRMATION -> AlertText(
             R.string.nido_alert_title_session,
             byClass(R.string.nido_alert_session_pad, R.string.nido_alert_session_clip, R.string.nido_alert_session),

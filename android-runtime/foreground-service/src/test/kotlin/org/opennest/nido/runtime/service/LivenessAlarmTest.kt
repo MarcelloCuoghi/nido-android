@@ -1,11 +1,13 @@
 package org.opennest.nido.runtime.service
 
 import android.app.AlarmManager
+import android.content.ContextWrapper
 import android.os.Looper
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -67,9 +69,23 @@ class LivenessAlarmTest {
     fun `the host knows which alarm has fired`() {
         deadlines.set(5_000, exact = true)
         liveness.set(10_000)
+        assertTrue(AlertTestAlarm(app).set(15_000))
         alarms.scheduledAlarms.sortedBy { it.triggerAtMs }.forEach(alarms::fireAlarm)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf(true, false), app.wakeAlarms)
+        assertEquals(listOf(WakeAlarm.DEADLINE, WakeAlarm.LIVENESS, WakeAlarm.ALERT_TEST), app.wakeAlarms)
+    }
+
+    @Test
+    fun `the alert test needs an exact alarm and can be cancelled`() {
+        val test = AlertTestAlarm(app)
+        assertTrue(test.set(15_000))
+        assertEquals(ShadowAlarmManager.WINDOW_EXACT, alarms.scheduledAlarms.single().windowLengthMs)
+        test.cancel()
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        val refusing = object : ContextWrapper(app) {
+            override fun getPackageName(): String = throw SecurityException("system")
+        }
+        assertFalse(AlertTestAlarm(refusing).set(15_000))
     }
 
     @Test

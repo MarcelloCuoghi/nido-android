@@ -118,6 +118,7 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
 }
 
 private const val ACTION_LIVENESS = "org.opennest.nido.runtime.service.LIVENESS"
+private const val ACTION_ALERT_TEST = "org.opennest.nido.runtime.service.ALERT_TEST"
 
 /** [action] distingue allarmi indipendenti verso lo stesso receiver; `null` = scadenza dell'engine. */
 private fun wakeIntent(context: Context, action: String?): PendingIntent = PendingIntent.getBroadcast(
@@ -265,14 +266,37 @@ class WakeDeadlineScheduler(
 }
 
 /**
- * Riceve gli allarmi delle scadenze e della prova di vitalità.
+ * Allarme del test d'avviso (RFC-005 §9.5): solo esatto, perché è l'allarme esatto a permettere l'avvio del servizio dal
+ * background.
+ */
+class AlertTestAlarm(private val context: Context) {
+    private val alarms = context.getSystemService(AlarmManager::class.java)
+
+    /** `false` se il sistema lo rifiuta. */
+    fun set(delayMs: Long): Boolean = try {
+        val at = SystemClock.elapsedRealtime() + delayMs
+        alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, wakeIntent(context, ACTION_ALERT_TEST))
+        true
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    fun cancel() = alarms.cancel(wakeIntent(context, ACTION_ALERT_TEST))
+}
+
+/**
+ * Riceve gli allarmi delle scadenze, della prova di vitalità e del test d'avviso.
  * Il sistema tiene sveglia la CPU solo durante `onReceive`: l'host prende il proprio
  * wake lock prima di ritornare. `goAsync` tiene il processo tra quelli da non terminare finché l'host non ha finito.
  */
 class DeadlineAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val result: PendingResult? = goAsync()
-        (context.applicationContext as MonitoringHostProvider).monitoringHost
-            .onWakeAlarm(deadline = intent?.action != ACTION_LIVENESS) { result?.finish() }
+        val alarm = when (intent?.action) {
+            ACTION_LIVENESS -> WakeAlarm.LIVENESS
+            ACTION_ALERT_TEST -> WakeAlarm.ALERT_TEST
+            else -> WakeAlarm.DEADLINE
+        }
+        (context.applicationContext as MonitoringHostProvider).monitoringHost.onWakeAlarm(alarm) { result?.finish() }
     }
 }

@@ -27,10 +27,16 @@ import org.opennest.nido.runtime.coordinator.NotificationChannelIds
 import org.opennest.nido.runtime.coordinator.ProtectionReadiness
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
 
+/** Allarmi di sistema di Nido, tutti verso [DeadlineAlarmReceiver]. */
+enum class WakeAlarm { DEADLINE, LIVENESS, ALERT_TEST }
+
 /** Ciò che il servizio usa del processo. Lo fornisce l'`Application`, che implementa [MonitoringHostProvider]. */
 interface MonitoringHost {
     val health: StateFlow<RuntimeHealthSnapshot>
     val engine: StateFlow<EngineSnapshot>
+
+    /** Il test d'avviso sta suonando: il servizio resta attivo anche senza dispositivi (RFC-005 §9.5). */
+    val alertTestRunning: StateFlow<Boolean>
 
     /** [denied]: il sistema ha rifiutato il servizio in foreground. Diventa un blocco della prontezza (AND-T15). */
     fun onServiceStart(denied: Boolean, reason: String?)
@@ -38,10 +44,9 @@ interface MonitoringHost {
     /**
      * Allarme di sistema, sul thread principale, forse in un processo appena avviato dall'allarme stesso. Prima di
      * ritornare deve prendere un wake lock: dopo, la CPU può sospendersi. [done] va chiamato entro 10 secondi, il limite
-     * di un broadcast in foreground. [deadline]: è scattato l'allarme delle scadenze, che quindi non è più impostato;
-     * altrimenti quello della prova di vitalità.
+     * di un broadcast in foreground. [alarm] è scattato e quindi non è più impostato; gli altri possono esserlo.
      */
-    fun onWakeAlarm(deadline: Boolean, done: () -> Unit)
+    fun onWakeAlarm(alarm: WakeAlarm, done: () -> Unit)
 }
 
 interface MonitoringHostProvider {
@@ -76,7 +81,7 @@ class MonitoringService : Service() {
         try {
             startForeground(
                 NOTIFICATION_ID,
-                notification(textOf(host.health.value, host.engine.value)),
+                notification(textOf(host.health.value, host.engine.value, host.alertTestRunning.value)),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
             )
         } catch (e: ForegroundServiceStartNotAllowedException) {
@@ -99,12 +104,20 @@ class MonitoringService : Service() {
 
     private suspend fun followState() {
         val manager = getSystemService(NotificationManager::class.java)
-        combine(host.health, host.engine) { health, engine -> if (canStop(health, engine)) null else textOf(health, engine) }
+        combine(host.health, host.engine, host.alertTestRunning) { health, engine, testing ->
+            if (!testing && canStop(health, engine)) null else textOf(health, engine, testing)
+        }
             .distinctUntilChanged()
             .collect { text -> if (text == null) stopSelf() else manager.notify(NOTIFICATION_ID, notification(text)) }
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+    }
+
     override fun onDestroy() {
+        isRunning = false
         scope.cancel()
         super.onDestroy()
     }
@@ -125,12 +138,22 @@ class MonitoringService : Service() {
     companion object {
         internal const val NOTIFICATION_ID = 1
 
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
         /**
          * Avvia il servizio se c'è un dispositivo abilitato. In M1 si chiama solo con l'app visibile (RFC-005 §4.5). Un
          * rifiuto si riporta a [host], non si propaga.
          */
         fun startIfNeeded(context: Context, host: MonitoringHost) {
-            if (host.health.value.monitoredDeviceIds.isEmpty()) return
+            if (host.health.value.monitoredDeviceIds.isNotEmpty()) start(context, host)
+        }
+
+        /** Per il test d'avviso, dal background: lo ammette l'allarme esatto appena scattato. L'esito arriva a [host]. */
+        fun startForAlertTest(context: Context, host: MonitoringHost) = start(context, host)
+
+        private fun start(context: Context, host: MonitoringHost) {
             // Senza permesso `startForeground` fallirebbe a servizio già avviato: meglio non partire.
             if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 host.onServiceStart(denied = true, reason = "BLUETOOTH_CONNECT")
@@ -161,8 +184,9 @@ internal fun canStop(health: RuntimeHealthSnapshot, engine: EngineSnapshot): Boo
         engine.openIncidents.none { it.deviceId != null }
 
 /** Un rischio aperto prevale sempre sulla prontezza (RFC-005 §6.1). */
-internal fun textOf(health: RuntimeHealthSnapshot, engine: EngineSnapshot): Int = when {
+internal fun textOf(health: RuntimeHealthSnapshot, engine: EngineSnapshot, testing: Boolean = false): Int = when {
     engine.openIncidents.any { it.deviceId != null } -> R.string.nido_notification_incident
+    testing -> R.string.nido_notification_test
     health.readiness < ProtectionReadiness.DEGRADED -> R.string.nido_notification_unavailable
     health.readiness == ProtectionReadiness.DEGRADED -> R.string.nido_notification_degraded
     else -> R.string.nido_notification_running

@@ -417,6 +417,17 @@ class PlatformAlarmDeliveryTest {
 
     // --- Ordine e cancellazione ---
 
+    /** AND-T21: chi sente la prova non deve crederla un allarme vero. */
+    @Test
+    fun `the alert test says it is one`() {
+        val test = ALERT_TEST_INCIDENT.value
+        send(intent(SYSTEM_NOTIFICATION, incident = test, deviceId = null, reasons = emptySet()))
+        val shown = shown(test)!!
+        assertEquals(NotificationChannelIds.CRITICAL, shown.channelId)
+        assertEquals(app.getString(R.string.nido_alert_title_test), shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(app.getString(R.string.nido_alert_test), shown.text())
+    }
+
     @Test
     fun `ENG-018 an older intent never wins`() {
         send(intent(LOCAL_AUDIO, IntentKind.ALERT_STOP, seq = 5))

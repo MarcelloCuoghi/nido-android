@@ -1,12 +1,15 @@
 package org.opennest.nido
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.pm.ApplicationInfo
 import android.content.res.XmlResourceParser
+import android.media.AudioManager
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
@@ -15,17 +18,22 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.opennest.core.alarm.RiskFamily
+import org.opennest.core.api.DeliveryChannel
 import org.opennest.core.api.DeviceId
 import org.opennest.core.engine.EnginePhase
 import org.opennest.nido.runtime.coordinator.ProtectionReadiness
+import org.opennest.nido.runtime.coordinator.RuntimeBlocker
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
+import org.opennest.nido.runtime.service.WakeAlarm
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
@@ -63,10 +71,60 @@ class NidoAppTest {
     fun `alarm wake`() {
         ShadowPowerManager.clearWakeLocks()
         val done = CompletableDeferred<Unit>()
-        app.monitoringHost.onWakeAlarm(deadline = true) { done.complete(Unit) }
+        app.monitoringHost.onWakeAlarm(WakeAlarm.DEADLINE) { done.complete(Unit) }
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
         waitFor { withTimeout(6_000) { done.await() } } // prima del limite di 8 s: il ripristino è finito davvero
         assertEquals(EnginePhase.RUNNING, waitFor { runtime.engine.first { it.phase != EnginePhase.STARTING } }.phase)
+    }
+
+    /** AND-T21: dall'allarme al servizio e all'esito. Poi l'abilitazione ferma una prova in corso. */
+    @Test
+    fun `alert test`() {
+        shadowOf(app as Application).grantPermissions(
+            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.POST_NOTIFICATIONS,
+        )
+        shadowOf(app.getSystemService(BluetoothManager::class.java).adapter).setState(BluetoothAdapter.STATE_ON)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        app.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
+        shadowOf(app.getSystemService(PowerManager::class.java)).turnScreenOn(false)
+        val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val service = "org.opennest.nido.runtime.service.MonitoringService"
+        fun shown() = notifications.getNotification("incident:nido-alert-test", 2) != null
+        fun ring() {
+            runtime.appVisible.value = true
+            health { testObstacle(it, runtime.engine.value) == null }
+            waitFor { runtime.startAlertTest().join() }
+            assertEquals(AlertTestState.Armed, runtime.alertTest.value)
+            runtime.appVisible.value = false
+            waitUntil { alarms.scheduledAlarms.isNotEmpty() }
+            app.monitoringHost.onWakeAlarm(WakeAlarm.ALERT_TEST) {}
+            waitUntil { shadowOf(app as Application).nextStartedService?.component?.className == service }
+            app.monitoringHost.onServiceStart(denied = false, reason = null)
+            waitUntil(::shown)
+        }
+        waitFor { runtime.onAppVisible().join() }
+        health { RuntimeBlocker.ALERT_TEST_NOT_PASSED in it.blockers }
+        runtime.testRecord.save(true)
+        waitFor { runtime.onAppVisible().join() }
+        health { RuntimeBlocker.ALERT_TEST_NOT_PASSED !in it.blockers }
+        ring()
+        health { RuntimeBlocker.ALERT_TEST_NOT_PASSED in it.blockers }
+        runtime.appVisible.value = true
+        waitFor { runtime.alertTest.first { it is AlertTestState.Asking } }
+        waitUntil { !shown() }
+        assertTrue("non passa dall'engine", runtime.engine.value.openIncidents.none { it.id.value == "nido-alert-test" })
+        val refused = (runtime.alertTest.value as AlertTestState.Asking).refused
+        waitFor { runtime.answerAlertTest(AlertTest.CHANNELS).join() }
+        // In Robolectric la riproduzione non avanza: il suono risulta interrotto dopo l'avvio.
+        assertEquals(setOf(DeliveryChannel.LOCAL_AUDIO), refused)
+        assertEquals(AlertTestState.Done(AlertTestReport(refused = refused)), runtime.alertTest.value)
+        assertFalse(runtime.testRecord.passed)
+
+        ring()
+        monitoredDevice()
+        assertEquals(AlertTestState.Idle, runtime.alertTest.value)
+        waitUntil { !shown() }
     }
 
     @Test

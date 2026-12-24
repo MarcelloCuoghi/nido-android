@@ -2,6 +2,8 @@ package org.opennest.nido
 
 import android.app.Application
 import android.content.Context
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -23,11 +25,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.opennest.adapters.simulator.SimulatedDevice
 import org.opennest.adapters.simulator.SimulatorAdapter
 import org.opennest.core.alarm.AlarmUserAction
+import org.opennest.core.api.DeliveryChannel
 import org.opennest.core.api.DeviceId
 import org.opennest.core.api.IncidentId
 import org.opennest.core.api.LoadState
 import org.opennest.core.engine.AuditIdentity
 import org.opennest.core.engine.EngineInput
+import org.opennest.core.engine.EnginePhase
 import org.opennest.core.engine.EngineSnapshot
 import org.opennest.core.engine.OpenNestEngine
 import org.opennest.nido.runtime.coordinator.AndroidPlatformStatus
@@ -39,9 +43,11 @@ import org.opennest.nido.runtime.coordinator.RecoveryReason
 import org.opennest.nido.runtime.coordinator.RuntimeBlocker
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
 import org.opennest.nido.runtime.delivery.PlatformAlarmDelivery
+import org.opennest.nido.runtime.recovery.AlertTestRecord
 import org.opennest.nido.runtime.recovery.ProcessHistory
 import org.opennest.nido.runtime.recovery.RoomConfigStore
 import org.opennest.nido.runtime.recovery.RoomStateStore
+import org.opennest.nido.runtime.service.AlertTestAlarm
 import org.opennest.nido.runtime.service.AndroidMonotonicClock
 import org.opennest.nido.runtime.service.AndroidWallClock
 import org.opennest.nido.runtime.service.DeadlineAlarm
@@ -49,6 +55,7 @@ import org.opennest.nido.runtime.service.MonitoringHost
 import org.opennest.nido.runtime.service.MonitoringHostProvider
 import org.opennest.nido.runtime.service.MonitoringService
 import org.opennest.nido.runtime.service.TimedWakeLock
+import org.opennest.nido.runtime.service.WakeAlarm
 import org.opennest.nido.runtime.service.WakeDeadlineScheduler
 import org.opennest.nido.runtime.service.createNotificationChannels
 import org.opennest.nido.runtime.simulated.SimulatedTransport
@@ -103,6 +110,29 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     private val mutableSimulated = MutableStateFlow<Map<DeviceId, SimulatedState>>(emptyMap())
     val simulated: StateFlow<Map<DeviceId, SimulatedState>> = mutableSimulated.asStateFlow()
 
+    /** Un'activity di Nido è visibile. */
+    val appVisible = MutableStateFlow(false)
+    internal val testRecord by lazy { AlertTestRecord(context) }
+    private val testAlarm = AlertTestAlarm(context)
+    private val testLock = TimedWakeLock(context, "nido:alert-test", ::log)
+
+    @Volatile
+    private var testStart: CompletableDeferred<Boolean>? = null
+    private val test = AlertTest(
+        scope, TestPhone(),
+        PlatformAlarmDelivery(
+            context, scope, org.opennest.nido.runtime.service.R.drawable.nido_ic_status, classOf = { null }, keepAwake = {},
+        ),
+        AlertTestTiming(delayMs = 30_000, toleranceMs = 30_000, minMs = 5_000, maxMs = 45_000), // di simulazione, da misurare (M4)
+        SystemClock::elapsedRealtime,
+    ) { passed ->
+        log("AlertTest(passed=$passed)")
+        testRecord.save(passed)
+        scope.launch { platform.await().refresh() }
+    }
+    val alertTest: StateFlow<AlertTestState> = test.state
+    override val alertTestRunning: StateFlow<Boolean> = test.running
+
     init {
         scope.launch { start() }
     }
@@ -110,7 +140,8 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     private suspend fun start() {
         val process = withContext(Dispatchers.IO) { ProcessHistory(context).begin() }
         val clock = AndroidMonotonicClock(process.boot)
-        val status = AndroidPlatformStatus(context, serviceDenied = serviceDenied::get)
+        withContext(Dispatchers.IO) { testRecord } // legge un file
+        val status = AndroidPlatformStatus(context, alertTestPassed = { testRecord.passed }, serviceDenied = serviceDenied::get)
         val scheduler = WakeDeadlineScheduler(
             scope, clock, deadlineAlarm, TimedWakeLock(context, "nido:critical-window", ::log), processing,
             WAKE_MARGIN_MS, PROCESSING_MS, FALLBACK_ALARM_MS, ::log,
@@ -159,6 +190,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
 
     override fun onServiceStart(denied: Boolean, reason: String?) {
         if (denied) log("ServiceDenied($reason)")
+        testStart?.complete(!denied)
         if (serviceDenied.getAndSet(denied) != denied) scope.launch { platform.await().refresh() }
     }
 
@@ -166,14 +198,19 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
      * In un processo appena avviato la scadenza la recupera il ripristino dell'engine. Il servizio non c'è ancora: il
      * processo resta protetto solo fino a [done], e un allarme di riserva copre il caso in cui termini prima.
      */
-    override fun onWakeAlarm(deadline: Boolean, done: () -> Unit) {
+    override fun onWakeAlarm(alarm: WakeAlarm, done: () -> Unit) {
         processing.hold(PROCESSING_MS)
-        deadlineAlarm.armFallback(deadline, FALLBACK_ALARM_MS)
+        deadlineAlarm.armFallback(deadline = alarm == WakeAlarm.DEADLINE, FALLBACK_ALARM_MS)
         scope.launch {
             try {
                 withTimeoutOrNull(BROADCAST_MS) {
                     deadlines.await().onAlarm()
                     engineHost.await()
+                    if (alarm == WakeAlarm.ALERT_TEST) {
+                        health.first { it.lastRecoveryAt != null }
+                        engine.first { it.phase == EnginePhase.RUNNING }
+                        test.onAlarm()
+                    }
                 }
             } finally {
                 done()
@@ -209,6 +246,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     }
 
     fun enable(id: DeviceId): Job = command {
+        test.cancel() // un allarme vero non deve confondersi con la prova
         if (it.enableMonitoring(id) is EnableResult.Rejected) {
             mutableNotice.value = Notice.ENABLE_REJECTED
         } else {
@@ -230,6 +268,33 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     /** Attestazione, già confermata in due passi dall'interfaccia (ALM-015). L'esito si legge da [engine]. */
     fun confirmPhysicalCheck(id: DeviceId): Job =
         command { engineHost.await().submit(EngineInput.User(AlarmUserAction.ConfirmPhysicalCheck(id))) }
+
+    fun startAlertTest(): Job = command { test.start() }
+
+    fun cancelAlertTest(): Job = command { test.cancel() }
+
+    fun answerAlertTest(perceived: Set<DeliveryChannel>): Job = command { test.answer(perceived) }
+
+    private inner class TestPhone : AlertTestPhone {
+        override val appVisible: StateFlow<Boolean> get() = this@NidoRuntime.appVisible
+        override val obstacle: TestObstacle? get() = testObstacle(health.value, engine.value)
+        override val screenOn: Boolean get() = context.getSystemService(PowerManager::class.java).isInteractive
+        override val serviceRunning: Boolean get() = MonitoringService.isRunning
+        override fun arm(delayMs: Long) = testAlarm.set(delayMs)
+        override fun disarm() = testAlarm.cancel()
+        override fun keepAwake(ms: Long) = testLock.hold(ms)
+
+        override suspend fun startService(): Boolean {
+            val started = CompletableDeferred<Boolean>()
+            testStart = started
+            MonitoringService.startForAlertTest(context, this@NidoRuntime)
+            return try {
+                withTimeoutOrNull(SERVICE_START_MS) { started.await() } ?: false
+            } finally {
+                testStart = null
+            }
+        }
+    }
 
     fun clearNotice() {
         mutableNotice.value = null
@@ -264,5 +329,6 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
 
         /** Sotto i 10 secondi concessi a un broadcast in foreground. */
         const val BROADCAST_MS = 8_000L
+        const val SERVICE_START_MS = 4_000L
     }
 }
