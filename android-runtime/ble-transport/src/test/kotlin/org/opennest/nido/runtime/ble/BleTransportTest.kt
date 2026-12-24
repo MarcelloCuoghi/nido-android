@@ -226,6 +226,7 @@ class BleTransportTest {
         advanceTimeBy(4_000)
         client.events.onRead(REF, ByteArray(0), 0x85)
         advanceTimeBy(16_001)
+        assertTrue(connection.lost.isCompleted)
         assertEquals(LinkCause.TIMEOUT, connection.lost.await())
         val (again, _) = watched(transport)
         advanceTimeBy(19_999)
