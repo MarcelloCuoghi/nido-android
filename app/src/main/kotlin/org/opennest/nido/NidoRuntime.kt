@@ -113,7 +113,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
         val status = AndroidPlatformStatus(context, serviceDenied = serviceDenied::get)
         val scheduler = WakeDeadlineScheduler(
             scope, clock, deadlineAlarm, TimedWakeLock(context, "nido:critical-window", ::log), processing,
-            WAKE_MARGIN_MS, PROCESSING_MS, ::log,
+            WAKE_MARGIN_MS, PROCESSING_MS, FALLBACK_ALARM_MS, ::log,
         )
         val host = OpenNestEngine(
             scope, clock, AndroidWallClock, scheduler, RoomStateStore(context), MissingAlertDelivery,
@@ -253,7 +253,9 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
         // Valori di simulazione, da misurare (AND-T25).
         const val WAKE_MARGIN_MS = 5_000L
         const val PROCESSING_MS = 20_000L
-        const val FALLBACK_ALARM_MS = 60_000L
+
+        /** Oltre 2 minuti: in AOSP due crash più ravvicinati bloccano gli avvii dal background. */
+        const val FALLBACK_ALARM_MS = 150_000L
 
         /** Sotto i 10 secondi concessi a un broadcast in foreground. */
         const val BROADCAST_MS = 8_000L

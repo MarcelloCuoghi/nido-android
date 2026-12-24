@@ -34,6 +34,7 @@ import java.time.Duration
 
 private const val MARGIN = 500L
 private const val PROCESSING = 2_000L
+private const val FALLBACK = 120_000L
 
 /**
  * Due orologi separati, come sul telefono: quello del sistema avanza sempre, quello dei timer ([timers]) si ferma quando
@@ -55,7 +56,8 @@ class WakeDeadlineSchedulerTest {
     private var fired = 0
 
     private fun newScheduler(context: Context = app, clock: MonotonicClock = AndroidMonotonicClock(boot)) = WakeDeadlineScheduler(
-        scope, clock, DeadlineAlarm(context, diagnostics::add), window, processing, MARGIN, PROCESSING, diagnostics::add,
+        scope, clock, DeadlineAlarm(context, diagnostics::add), window, processing, MARGIN, PROCESSING, FALLBACK,
+        diagnostics::add,
     )
 
     @Before
@@ -99,7 +101,10 @@ class WakeDeadlineSchedulerTest {
         assertEquals(1, fired)
         assertFalse(window.isHeld)
         assertTrue("l'engine deve ancora elaborare il Tick", processing.isHeld)
-        assertTrue("la rete di sicurezza non serve più", alarms.scheduledAlarms.isEmpty())
+        assertEquals("riserva finché l'engine non ripianifica", after(FALLBACK).elapsedMs, alarm().triggerAtMs)
+        scheduler.cancel()
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        assertTrue("l'engine deve ancora eseguire gli effetti", processing.isHeld)
         asleep(PROCESSING + 1)
         assertFalse(processing.isHeld)
         assertEquals(listOf(DeadlineFired(CRITICAL_WINDOW, 0, byAlarm = false)), lateness())
@@ -227,6 +232,12 @@ class WakeDeadlineSchedulerTest {
         val alarm = DeadlineAlarm(app, diagnostics::add)
         alarm.armFallback(5_000)
         assertEquals(after(5_000).elapsedMs, alarm().triggerAtMs)
+        alarms.fireAlarm(alarm()) // consumato senza che l'avvio sia finito: se ne imposta un altro
+        alarm.armFallback(5_000)
+        assertEquals(after(5_000).elapsedMs, alarm().triggerAtMs)
+        alarm.set(60_000, exact = true)
+        alarm.armFallback(5_000)
+        assertEquals(after(60_000).elapsedMs, alarm().triggerAtMs)
         alarm.cancel()
         alarm.armFallback(5_000)
         assertTrue(alarms.scheduledAlarms.isEmpty())
@@ -254,6 +265,7 @@ class WakeDeadlineSchedulerTest {
             assertTrue(alarms.scheduledAlarms.isEmpty())
             timers.runCurrent()
             assertEquals(1, fired)
+            scheduler.cancel()
         }
     }
 

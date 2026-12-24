@@ -68,15 +68,19 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
 
     fun canBeExact(): Boolean = alarms.canScheduleExactAlarms()
 
-    /** `false`: nessun allarme impostato. Senza permesso, o se l'esatto fallisce, si ripiega sul non esatto. */
+    /** `true` se esatto, `false` se non esatto (senza permesso, o se l'esatto fallisce), `null` se non impostato. */
     @Synchronized
-    fun set(delayMs: Long, exact: Boolean): Boolean {
+    fun set(delayMs: Long, exact: Boolean): Boolean? {
         used = true
+        return arm(delayMs, exact)
+    }
+
+    private fun arm(delayMs: Long, exact: Boolean): Boolean? {
         maySurvive = true
         val at = SystemClock.elapsedRealtime() + delayMs
         val type = AlarmManager.ELAPSED_REALTIME_WAKEUP
-        return exact && guarded { alarms.setExactAndAllowWhileIdle(type, at, intent()) } ||
-            guarded { alarms.setAndAllowWhileIdle(type, at, intent()) }
+        if (exact && guarded { alarms.setExactAndAllowWhileIdle(type, at, intent()) }) return true
+        return if (guarded { alarms.setAndAllowWhileIdle(type, at, intent()) }) false else null
     }
 
     @Synchronized
@@ -91,7 +95,7 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
      */
     @Synchronized
     fun armFallback(delayMs: Long) {
-        if (!used) set(delayMs, canBeExact())
+        if (!used) arm(delayMs, canBeExact())
     }
 
     private fun guarded(block: () -> Unit): Boolean = try {
@@ -117,7 +121,8 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
  * - un allarme di sistema, esatto se concesso, che sveglia il telefono e fa ripartire un processo terminato.
  *
  * Chi arriva per primo consegna la scadenza, una volta sola. Alla consegna [processing] tiene sveglia la CPU per
- * [processingMs]: l'engine elabora il `Tick` su un altro thread.
+ * [processingMs]: l'engine elabora il `Tick` su un altro thread. Un allarme di riserva dopo [fallbackMs] vale finché
+ * l'engine non ripianifica: copre un processo terminato prima.
  *
  * Non garantisce la puntualità: in Doze gli allarmi hanno una frequenza limitata e l'OEM può intervenire. Il ritardo
  * si legge da [RuntimeDiagnostic.DeadlineFired] (AND-T25).
@@ -130,11 +135,14 @@ class WakeDeadlineScheduler(
     private val processing: TimedWakeLock,
     private val marginMs: Long,
     private val processingMs: Long,
+    private val fallbackMs: Long,
     private val diagnostics: (RuntimeDiagnostic) -> Unit,
 ) : DeadlineScheduler {
     private class Pending(val at: MonotonicInstant, val urgency: DeadlineUrgency, val exact: Boolean, val onDeadline: () -> Unit) {
         var timer: Job? = null
-        var alarmSet = false
+
+        /** Come [DeadlineAlarm.set]. */
+        var alarmExact: Boolean? = null
     }
 
     private var pending: Pending? = null
@@ -165,8 +173,8 @@ class WakeDeadlineScheduler(
         }
         when {
             remaining == 0L -> alarm.cancel()
-            same && previous?.alarmSet == true -> next.alarmSet = true
-            else -> next.alarmSet = alarm.set(remaining, next.exact)
+            same && previous?.alarmExact == next.exact -> next.alarmExact = next.exact
+            else -> next.alarmExact = alarm.set(remaining, next.exact)
         }
     }
 
@@ -196,7 +204,7 @@ class WakeDeadlineScheduler(
             pending = null
             processing.hold(processingMs)
             window.release()
-            alarm.cancel()
+            alarm.set(fallbackMs, fired.exact) // l'engine lo sostituisce o lo annulla appena elaborato il `Tick`
         }
         fired.onDeadline()
         if (byAlarm) fired.timer?.cancel()

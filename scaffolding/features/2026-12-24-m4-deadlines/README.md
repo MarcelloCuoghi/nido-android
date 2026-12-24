@@ -21,7 +21,8 @@ Consegna degli allarmi (audio, vibrazione, notifiche), test d'avviso, ripartenza
 | 2026-12-24 | Timer, wake lock e allarme di sistema insieme; vince il primo | Nessuno dei tre basta da solo |
 | 2026-12-24 | Alla consegna un secondo wake lock breve | L'engine elabora il `Tick` su un altro thread: senza, la CPU potrebbe fermarsi prima |
 | 2026-12-24 | Il receiver prende il proprio wake lock | Android documenta quello del sistema solo durante `onReceive` |
-| 2026-12-24 | Avvio da allarme: `goAsync` fino al ripristino e un allarme di riserva dopo 60 s | L'allarme è già consumato: se il processo termina prima che l'engine ripianifichi, la scadenza andrebbe persa |
+| 2026-12-24 | Avvio da allarme: `goAsync` fino al ripristino e un allarme di riserva dopo 150 s | L'allarme è già consumato: se il processo termina prima che l'engine ripianifichi, la scadenza andrebbe persa |
+| 2026-12-24 | L'allarme di riserva vale anche dopo ogni consegna, finché l'engine non ripianifica | Senza servizio il processo può terminare prima che il `Tick` sia elaborato |
 | 2026-12-24 | Il timer si rifà a ogni ripianificazione, anche della stessa scadenza | Dopo una sospensione è in ritardo di quanto è durata |
 | 2026-12-24 | Un lock nuovo a ogni finestra | Che un secondo `acquire(timeout)` sostituisca il timeout precedente non è documentato |
 | 2026-12-24 | `PendingIntent` verso un receiver nel manifest, mai `OnAlarmListener` | §8.1; l'allarme fa anche ripartire un processo terminato |
@@ -32,10 +33,11 @@ Consegna degli allarmi (audio, vibrazione, notifiche), test d'avviso, ripartenza
 
 - **Eventi ricevuti a schermo spento.** Il wake lock parte quando l'engine pianifica una scadenza critica. Tra il callback Bluetooth e quel momento nessuno tiene sveglia la CPU per conto di Nido. Da misurare; il rimedio sarebbe un wake lock breve all'arrivo dell'evento.
 - **Consegna in corso.** È tra le finestre critiche di §8.1, ma lo scheduler non la vede: spetta a `PlatformAlarmDelivery`.
-- **Ripartenza da allarme.** Il processo riparte e recupera la scadenza, ma il servizio in foreground resta spento finché l'utente non apre l'app: è lavoro di M5 (AND-T03). Senza servizio il sistema può terminarlo di nuovo; dopo il ripristino resta solo l'allarme della scadenza successiva. Se l'avvio fallisce sempre, l'allarme di riserva lo ritenta ogni minuto.
+- **Ripartenza da allarme.** Il processo riparte e recupera la scadenza, ma il servizio in foreground resta spento finché l'utente non apre l'app: è lavoro di M5 (AND-T03). Senza servizio il sistema può terminarlo di nuovo; dopo il ripristino resta solo l'allarme della scadenza successiva. L'allarme di riserva ritenta un avvio fallito, ma non all'infinito: in AOSP i crash ripetuti bloccano gli avvii dal background finché l'utente non apre l'app.
 - **Quota in Doze.** Anche nelle finestre critiche si imposta un allarme: se scatta insieme al timer consuma quota. Da misurare (AND-T25).
 - **Viaggi lunghi.** Con una perdita in viaggio le finestre critiche si susseguono: il wake lock può durare quanto il viaggio (soglia di Play: 2 h in 24 h).
-- **Valori.** Margine di 5 s, elaborazione di 20 s e riserva di 60 s sono di simulazione. In AOSP un allarme a meno di 5 s viene spostato a 5 s: sotto quella soglia conta solo il wake lock.
+- **Valori.** Margine di 5 s, elaborazione di 20 s e riserva di 150 s sono di simulazione. In AOSP un allarme a meno di 5 s viene spostato a 5 s: sotto quella soglia conta solo il wake lock.
+- **`goAsync`** non è coperto da un test: Robolectric non termina i processi.
 
 ## Misure da fare
 

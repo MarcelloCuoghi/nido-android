@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.opennest.core.alarm.RiskFamily
 import org.opennest.core.api.DeviceId
+import org.opennest.core.engine.EnginePhase
 import org.opennest.nido.runtime.coordinator.ProtectionReadiness
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
 import org.robolectric.RobolectricTestRunner
@@ -62,7 +63,8 @@ class NidoAppTest {
         val done = CompletableDeferred<Unit>()
         app.monitoringHost.onDeadlineAlarm { done.complete(Unit) }
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
-        waitFor { done.await() }
+        waitFor { withTimeout(6_000) { done.await() } } // prima del limite di 8 s: il ripristino è finito davvero
+        assertEquals(EnginePhase.RUNNING, waitFor { runtime.engine.first { it.phase != EnginePhase.STARTING } }.phase)
     }
 
     @Test
