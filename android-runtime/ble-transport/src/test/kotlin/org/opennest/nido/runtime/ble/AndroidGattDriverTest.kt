@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
@@ -24,7 +25,6 @@ import org.opennest.core.api.WriteMode
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowBluetoothDevice
 import java.util.UUID
 
 /** Traduzione da e verso le API di Android. Con le ombre di Robolectric: non dice nulla di una radio vera. */
@@ -32,7 +32,11 @@ import java.util.UUID
 @Config(sdk = [31, 36])
 class AndroidGattDriverTest {
     private val events = Recorder()
-    private val device: BluetoothDevice = ShadowBluetoothDevice.newInstance("C0:00:00:00:00:01")
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    /** Indirizzo inventato. */
+    private val device: BluetoothDevice =
+        context.getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice("C0:00:00:00:00:01")
     private val service = BluetoothGattService(SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
     private val state = characteristic(1, BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY)
     private val command = characteristic(2, BluetoothGattCharacteristic.PROPERTY_WRITE)
@@ -60,7 +64,7 @@ class AndroidGattDriverTest {
     }
 
     private fun driver(deviceOf: (DeviceId) -> BluetoothDevice?) =
-        AndroidGattDriver(ApplicationProvider.getApplicationContext<Context>(), deviceOf)
+        AndroidGattDriver(context, deviceOf)
 
     @Test
     fun `connection states and raw codes pass unchanged`() {
