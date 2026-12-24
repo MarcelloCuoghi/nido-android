@@ -4,19 +4,25 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Looper
 import android.os.VibratorManager
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +53,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAudioTrack
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 private val device = DeviceId("dev1")
 
@@ -55,6 +63,7 @@ private class FakeTone : AlarmTone {
     var starts = 0
     var head = 0
     var broken = false
+    var gainBroken = false
 
     override fun start(gain: Float) {
         check(!broken) { "rotto" }
@@ -63,6 +72,7 @@ private class FakeTone : AlarmTone {
     }
 
     override fun setGain(gain: Float) {
+        check(!gainBroken) { "rotto" }
         this.gain = gain
     }
 
@@ -81,13 +91,14 @@ class PlatformAlarmDeliveryTest {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val audio = shadowOf(app.getSystemService(AudioManager::class.java))
     private val vibrator = shadowOf(app.getSystemService(VibratorManager::class.java).defaultVibrator)
-    private val scope = TestScope(UnconfinedTestDispatcher())
+    private val dispatcher = UnconfinedTestDispatcher()
+    private val scope = TestScope(dispatcher)
     private val tone = FakeTone()
     private val updates = mutableListOf<DeliveryUpdate>()
     private var awake = 0
     private var monitoringClass: MonitoringClass? = MonitoringClass.OCCUPANCY
     private val delivery =
-        PlatformAlarmDelivery(app, scope, android.R.drawable.ic_dialog_alert, tone, { monitoringClass }, { awake++ })
+        PlatformAlarmDelivery(app, scope, android.R.drawable.ic_dialog_alert, tone, { monitoringClass }, { awake++ }, dispatcher)
 
     @Before
     fun setUp() {
@@ -166,6 +177,43 @@ class PlatformAlarmDeliveryTest {
         delivery.audio.onFocusChange(AudioManager.AUDIOFOCUS_LOSS)
         assertEquals(listOf(DeliveryUpdate("i1/1/LOCAL_AUDIO", DeliveryOutcome(DeliveryStatus.FAILED, "audio-focus-lost"))), updates)
         assertTrue(tone.gain != null)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        assertEquals("il focus si richiede davvero", DeliveryStatus.BLOCKED, send(intent(LOCAL_AUDIO, seq = 2)).status)
+    }
+
+    @Test
+    fun `every new alarm asks for the focus again`() {
+        send(intent(LOCAL_AUDIO))
+        send(intent(LOCAL_AUDIO, IntentKind.ALERT_STOP, seq = 2))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        assertEquals(DeliveryStatus.BLOCKED, send(intent(LOCAL_AUDIO, seq = 3)).status)
+    }
+
+    @Test
+    fun `a failure that stops the sound is reported for every incident`() {
+        send(intent(LOCAL_AUDIO, incident = "a"))
+        tone.gainBroken = true
+        assertEquals(DeliveryStatus.FAILED, send(intent(LOCAL_AUDIO, incident = "b")).status)
+        assertEquals(listOf("a/1/LOCAL_AUDIO" to DeliveryStatus.FAILED), updates.map { it.idempotencyKey to it.outcome.status })
+    }
+
+    @Test
+    fun `ENG-018 a stuck sound blocks neither the other channels nor the threads`() = runBlocking {
+        val release = CountDownLatch(1)
+        val stuck = object : AlarmTone by FakeTone() {
+            override fun start(gain: Float) = release.await()
+        }
+        val single = Executors.newSingleThreadExecutor().asCoroutineDispatcher() // come l'engine, con un solo thread
+        val delivery = PlatformAlarmDelivery(app, scope, android.R.drawable.ic_dialog_alert, stuck, { null }, {}, Dispatchers.IO)
+        val calls = (1L..5L).map { seq -> launch(single) { delivery.execute(intent(LOCAL_AUDIO, seq = seq)) } }
+        try {
+            assertEquals(ACCEPTED, withTimeout(5_000) { withContext(single) { delivery.execute(intent(VIBRATION)) } })
+            withTimeout(5_000) { calls.drop(1).forEach { it.cancelAndJoin() } }
+        } finally {
+            release.countDown()
+            calls.forEach { it.join() }
+            single.close()
+        }
     }
 
     @Test
@@ -207,6 +255,34 @@ class PlatformAlarmDeliveryTest {
     fun `a phone without vibrator is blocked`() {
         vibrator.setHasVibrator(false)
         assertEquals(DeliveryStatus.BLOCKED, send(intent(VIBRATION)).status)
+        val path = intent(VIBRATION, incident = "p", level = AlarmLevel.WARNING, deviceId = null)
+        assertEquals("nemmeno quella breve", DeliveryStatus.BLOCKED, send(path).status)
+    }
+
+    /** In AOSP il tasto di accensione annulla le vibrazioni delle app, anche d'allarme. */
+    @Test
+    fun `the alarm vibration comes back after the screen goes off`() {
+        fun screenOff() {
+            app.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
+            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        send(intent(VIBRATION))
+        val before = awake
+        screenOff()
+        assertFalse(vibrator.isVibrating)
+        assertTrue("la CPU resta sveglia", awake > before)
+        scope.advanceTimeBy(AlarmVibration.AFTER_SCREEN_OFF_MS + 1)
+        assertTrue(vibrator.isVibrating)
+
+        app.getSystemService(VibratorManager::class.java).defaultVibrator.cancel() // annullata senza alcun evento
+        scope.advanceTimeBy(AlarmVibration.REPEAT_MS)
+        assertTrue(vibrator.isVibrating)
+
+        send(intent(VIBRATION, IntentKind.ALERT_STOP, seq = 2))
+        screenOff()
+        scope.advanceTimeBy(AlarmVibration.REPEAT_MS * 2)
+        assertFalse("dopo lo stop non riparte", vibrator.isVibrating)
     }
 
     // --- Notifiche ---
@@ -249,6 +325,17 @@ class PlatformAlarmDeliveryTest {
         assertEquals(NotificationChannelIds.SESSION, shadowOf(manager).getNotification("session:dev1", 2).channelId)
         assertEquals(ACCEPTED, send(confirmation.copy(channel = VIBRATION)))
         assertEquals(-1, vibrator.repeat)
+        send(intent(SYSTEM_NOTIFICATION, incident = "i9"))
+        assertNull("mai accanto a un avviso", shadowOf(manager).getNotification("session:dev1", 2))
+    }
+
+    @Test
+    fun `only updates stay silent`() {
+        fun once() = shown()!!.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0
+        send(intent(SYSTEM_NOTIFICATION))
+        assertFalse(once())
+        send(intent(SYSTEM_NOTIFICATION, IntentKind.ALERT_UPDATE, seq = 2))
+        assertTrue(once())
     }
 
     @Test
@@ -263,6 +350,10 @@ class PlatformAlarmDeliveryTest {
         assertEquals(R.string.nido_alert_transit_clip, transit)
         val radio = body(ReasonCode.RADIO_OFF, ReasonCode.BATTERY_LOW, level = AlarmLevel.WARNING, of = MonitoringClass.OCCUPANCY)
         assertEquals(R.string.nido_alert_radio_off, radio)
+        val stale = body(ReasonCode.OBSERVATION_STALE, ReasonCode.BATTERY_LOW, level = AlarmLevel.WARNING, of = MonitoringClass.OCCUPANCY)
+        assertEquals("la batteria non nasconde un monitoraggio fermo", R.string.nido_alert_degraded, stale)
+        val battery = body(ReasonCode.OCCUPANCY_OBSERVED, ReasonCode.BATTERY_LOW, level = AlarmLevel.WARNING, of = MonitoringClass.OCCUPANCY)
+        assertEquals(R.string.nido_alert_battery, battery)
         for (field in R.string::class.java.fields.filter { it.name.startsWith("nido_alert_") }) {
             val text = app.getString(field.getInt(null)).lowercase()
             for (word in listOf("abbandon", "sicur", "garanti", "certific", "omolog")) assertFalse("${field.name}: $word", word in text)
@@ -277,6 +368,7 @@ class PlatformAlarmDeliveryTest {
         assertEquals(DeliveryOutcome(DeliveryStatus.UNKNOWN, "superseded"), send(intent(LOCAL_AUDIO, seq = 4)))
         assertNull(tone.gain)
         send(intent(LOCAL_AUDIO, seq = 6))
+        assertEquals("stessa chiave: si riesegue", ACCEPTED, send(intent(LOCAL_AUDIO, seq = 6)))
         send(intent(LOCAL_AUDIO, IntentKind.ALERT_STOP, seq = 5))
         assertTrue("un vecchio stop non zittisce", tone.gain != null)
         assertEquals("gli altri canali hanno il proprio ordine", ACCEPTED, send(intent(VIBRATION, seq = 1)))

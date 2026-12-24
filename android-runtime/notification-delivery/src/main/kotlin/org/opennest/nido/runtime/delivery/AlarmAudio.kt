@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.opennest.core.api.AlertIntensity
 import org.opennest.core.api.DeliveryOutcome
 import org.opennest.core.api.DeliveryStatus
@@ -102,11 +104,14 @@ internal fun alarmSamples(): ShortArray {
  *
  * Senza audio focus si prova a suonare comunque, ma lo si dichiara: su Android il rifiuto può voler dire audio soppresso
  * in silenzio (RFC-005 §9.3). Se un'altra app prende il focus il suono continua, e l'engine lo richiede di nuovo.
+ *
+ * [start] e [stop] si chiamano con [lock] preso; controlli e callback lo prendono da soli, mai sul thread principale.
  */
 internal class AlarmAudio(
     private val audio: AudioManager,
     private val scope: CoroutineScope,
     private val tone: AlarmTone,
+    private val lock: Mutex,
     private val checkMs: Long,
     private val report: (idempotencyKey: String, outcome: DeliveryOutcome) -> Unit,
 ) {
@@ -122,7 +127,6 @@ internal class AlarmAudio(
         .setOnAudioFocusChangeListener(::onFocusChange, Handler(Looper.getMainLooper()))
         .build()
 
-    @Synchronized
     fun start(owner: String, key: String, intensity: AlertIntensity): DeliveryOutcome {
         contributions[owner] = Contribution(key, gainOf(intensity))
         if (!focused) focused = attempt { audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED } == true
@@ -131,12 +135,14 @@ internal class AlarmAudio(
             if (playing) tone.setGain(gain) else play(gain)
         } catch (e: RuntimeException) {
             halt()
-            return DeliveryOutcome(DeliveryStatus.FAILED, "audio:${e.javaClass.simpleName}")
+            // Se suonava già per altri incidenti si è fermato anche per loro.
+            val code = "audio:${e.javaClass.simpleName}"
+            contributions.filterKeys { it != owner }.values.forEach { report(it.key, DeliveryOutcome(DeliveryStatus.FAILED, code)) }
+            return DeliveryOutcome(DeliveryStatus.FAILED, code)
         }
         return if (focused) ACCEPTED else DeliveryOutcome(DeliveryStatus.BLOCKED, "audio-focus")
     }
 
-    @Synchronized
     fun stop(owner: String) {
         contributions.remove(owner)
         if (contributions.isNotEmpty()) {
@@ -167,12 +173,12 @@ internal class AlarmAudio(
         var stalled = 0
         while (true) {
             delay(checkMs)
-            synchronized(this) {
+            lock.withLock {
                 if (!playing) return
                 val position = attempt { tone.position() } ?: last
                 stalled = if (position == last) stalled + 1 else 0
                 last = position
-                if (stalled < STALLED_CHECKS) return@synchronized
+                if (stalled < STALLED_CHECKS) return@withLock
                 halt()
                 reportAll("audio-stopped")
                 return
@@ -180,11 +186,14 @@ internal class AlarmAudio(
         }
     }
 
-    @Synchronized
     internal fun onFocusChange(change: Int) {
         if (change != AudioManager.AUDIOFOCUS_LOSS) return
-        focused = false
-        reportAll("audio-focus-lost")
+        scope.launch {
+            lock.withLock {
+                focused = false
+                reportAll("audio-focus-lost")
+            }
+        }
     }
 
     private fun reportAll(code: String) =
