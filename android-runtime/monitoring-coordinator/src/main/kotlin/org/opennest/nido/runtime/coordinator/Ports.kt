@@ -105,6 +105,9 @@ sealed interface RuntimeDiagnostic {
     /** Prova di vitalità partita con [latenessMs] di ritardo sulla cadenza a telefono sveglio (AND-T48). */
     data class LivenessProbed(val latenessMs: Long) : RuntimeDiagnostic
 
+    /** Collegamento `HEARTBEAT` chiuso dopo [silentMs] senza ricevere nulla (AND-026, AND-T49). */
+    data class HeartbeatSilent(val silentMs: Long) : RuntimeDiagnostic
+
     data class LivenessAlarmFailed(val exceptionType: String) : RuntimeDiagnostic
 
     /** Il sistema ha lanciato un'eccezione invece di avviare l'operazione. */

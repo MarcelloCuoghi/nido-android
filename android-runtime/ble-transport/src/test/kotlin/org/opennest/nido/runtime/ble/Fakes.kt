@@ -74,6 +74,10 @@ class SimulatedRadio(private val scope: CoroutineScope) : GattDriver {
     @Volatile
     var frozen = false
 
+    /** La periferica risponde ma non manda più notifiche (AND-T49 d). */
+    @Volatile
+    var muted = false
+
     fun place(id: DeviceId, device: SimulatedDevice) {
         peers[id] = Peer(device)
     }
@@ -134,7 +138,7 @@ class SimulatedRadio(private val scope: CoroutineScope) : GattDriver {
             if (enabled) {
                 subscriptions.incrementAndGet()
                 collectors[ref] = launch {
-                    link.notifications(ref).collect { if (!frozen) events.onNotification(ref, it) }
+                    link.notifications(ref).collect { if (!frozen && !muted) events.onNotification(ref, it) }
                 }
             }
             events.onSubscription(ref, STATUS_OK)

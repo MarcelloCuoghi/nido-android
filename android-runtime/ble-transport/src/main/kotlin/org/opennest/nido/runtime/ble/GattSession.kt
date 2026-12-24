@@ -180,7 +180,37 @@ internal class GattSession(
         lost.invokeOnCompletion { job.cancel() }
     }
 
-    /** Il processo è sveglio: una prova scaduta parte subito. */
+    /** Ultimo traffico ricevuto, o inizio della sorveglianza; `null` se il silenzio non si sorveglia. */
+    @Volatile
+    var heardAt: Long? = null
+        private set
+
+    @Volatile
+    private var onHeard: () -> Unit = {}
+
+    /**
+     * Chiude con `TIMEOUT` se per [limitMs] non arriva nulla: né notifiche, di qualunque caratteristica, né risposte riuscite
+     * (AND-026). [now] e [wake] come in [watch].
+     */
+    fun watchSilence(limitMs: Long, now: () -> Long, onTraffic: () -> Unit, onSilence: (silentMs: Long) -> Unit) {
+        heardAt = now()
+        onHeard = {
+            heardAt = now()
+            onTraffic()
+        }
+        val job = scope.launch {
+            while (true) {
+                val silent = now() - checkNotNull(heardAt)
+                if (silent >= limitMs) break
+                withTimeoutOrNull(limitMs - silent) { wakes.receive() }
+            }
+            onSilence(now() - checkNotNull(heardAt))
+            end(LinkCause.TIMEOUT)
+        }
+        lost.invokeOnCompletion { job.cancel() }
+    }
+
+    /** Il processo è sveglio: una prova scaduta parte subito, un silenzio scaduto chiude subito. */
     fun wake() {
         wakes.trySend(Unit)
     }
@@ -263,6 +293,7 @@ internal class GattSession(
         val operation = synchronized(lock) {
             pending?.takeIf { it.kind == kind && it.ref == ref }?.also { pending = null }
         }
+        if (operation != null && status == STATUS_OK) onHeard()
         operation?.done?.complete(
             if (status == STATUS_OK) GattResult.Ok(value) else GattResult.Failed(gattFailureOf(status), status),
         )
@@ -283,6 +314,7 @@ internal class GattSession(
     override fun onSubscription(ref: CharacteristicRef, status: Int) = complete(Kind.SUBSCRIBE, ref, status, Unit)
 
     override fun onNotification(ref: CharacteristicRef, value: ByteArray) {
+        onHeard()
         synchronized(lock) { subscriptions[ref] }?.trySend(value)
         wake()
     }

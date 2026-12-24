@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -28,6 +29,7 @@ import org.opennest.core.api.FirmwareInfo
 import org.opennest.core.api.LinkCause
 import org.opennest.core.api.LoadState
 import org.opennest.core.api.ReasonCode
+import org.opennest.core.api.PhysicalSignal
 import org.opennest.core.api.StateOnConnect
 import org.opennest.core.api.UpdateMode
 import org.opennest.core.engine.AuditIdentity
@@ -55,6 +57,7 @@ class BleMonitoringTest {
     private val pad = SimulatorProfiles.pad(
         SimulatorVariant("change-read", UpdateMode.ON_CHANGE, StateOnConnect.READ_AVAILABLE, connectSampleFresh = true),
     ).let { it.copy(transportRequirements = it.transportRequirements.copy(livenessProbe = anyCharacteristicOf(it))) }
+    private val beat = SimulatorProfiles.pad(SimulatorVariant("beat", UpdateMode.HEARTBEAT, StateOnConnect.HEARTBEAT_ONLY, 50))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clock = VirtualClock()
     private val scheduler = VirtualScheduler(clock)
@@ -63,20 +66,26 @@ class BleMonitoringTest {
     private val blockers = MutableStateFlow(emptySet<RuntimeBlocker>())
     private val diagnostics = CopyOnWriteArrayList<RuntimeDiagnostic>()
     private val records = ConcurrentHashMap<DeviceId, DeviceRecord>()
+    private val safety = Synthetic.safetyPolicy.copy(
+        byProfile = mapOf(
+            pad.profileId to ProfilePolicy(emptyMap(), 3_000, 5_000, 2_000),
+            beat.profileId to ProfilePolicy(mapOf(PhysicalSignal.SEAT_OCCUPANCY to 300), 3_000, 5_000, 2_000),
+        ),
+    )
     private val engine = OpenNestEngine(
         scope, clock, FixedWallClock(), scheduler, store, RecordingDelivery(),
-        Synthetic.safetyPolicy.copy(byProfile = mapOf(pad.profileId to ProfilePolicy(emptyMap(), 3_000, 5_000, 2_000))),
-        Synthetic.alarmPolicy, AuditIdentity("p", "test"),
+        safety, Synthetic.alarmPolicy, AuditIdentity("p", "test"),
     )
     private val transport = BleTransport(
         scope, radio,
         BleTransportPolicy(
             operationTimeoutMs = 300, directTimeoutMs = 300, directAttempts = 2, linkLivenessMs = 200, linkLivenessIdleMs = 1_000,
+            heartbeatSilenceMs = mapOf(beat.profileId to 400),
         ),
-        { pad }, engine.snapshot.map { it.sessions.keys }, { System.nanoTime() / 1_000_000 }, {}, diagnostics::add,
+        safety, { id -> listOf(pad, beat).single { it.profileId == records.getValue(id).profileId } }, engine.snapshot.map { it.sessions.keys }, { System.nanoTime() / 1_000_000 }, {}, diagnostics::add,
     )
     private val runtime = MonitoringCoordinator(
-        scope, engine, Config(), Platform(), transport, listOf(SimulatorAdapter(listOf(pad), readIntervalMs = 100)), clock,
+        scope, engine, Config(), Platform(), transport, listOf(SimulatorAdapter(listOf(pad, beat), readIntervalMs = 100)), clock,
         targetSdk = 36, diagnostics::add,
     )
 
@@ -111,10 +120,10 @@ class BleMonitoringTest {
         engine.snapshot.value.openIncidents.any { it.family == RiskFamily.POSSIBLE_SEPARATION }
     }
 
-    private fun device(id: String, load: LoadState = LoadState.LOAD_DETECTED): Pair<DeviceId, SimulatedDevice> {
+    private fun device(id: String, load: LoadState = LoadState.LOAD_DETECTED, profile: DeviceProfile = pad): Pair<DeviceId, SimulatedDevice> {
         val deviceId = DeviceId(id)
-        val device = SimulatedDevice(pad).also { it.setLoad(load) }
-        records[deviceId] = DeviceRecord(deviceId, pad.profileId, true, associationConfirmed = true, firmwareSupported = true)
+        val device = SimulatedDevice(profile).also { it.setLoad(load) }
+        records[deviceId] = DeviceRecord(deviceId, profile.profileId, true, associationConfirmed = true, firmwareSupported = true)
         radio.place(deviceId, device)
         return deviceId to device
     }
@@ -147,6 +156,25 @@ class BleMonitoringTest {
         radio.frozen = true
         eventually { diagnostics.any { it is RuntimeDiagnostic.LinkEnded && it.cause == LinkCause.TIMEOUT } }
         untilSeparation()
+    }
+
+    @Test
+    fun `AND-T49 a peripheral that reconnects and stays silent raises the alarm`() = runBlocking {
+        val (id, device) = device("a", profile = beat)
+        val beats = scope.launch { while (true) { device.emitHeartbeat(); delay(50) } }
+        runtime.start(null)
+        until { id in it.sessions }
+        delay(1_000)
+        assertTrue("dati regolari: nessuna chiusura", diagnostics.none { it is RuntimeDiagnostic.LinkEnded })
+        radio.muted = true
+        fun silences() = diagnostics.count { it is RuntimeDiagnostic.HeartbeatSilent }
+        eventually { silences() >= 2 } // si riconnette, e tace ancora
+        val subscribed = radio.subscriptions.get()
+        untilSeparation()
+        eventually { radio.subscriptions.get() > subscribed }
+        assertTrue("la riconnessione muta non lo chiude", engine.snapshot.value.openIncidents.any { it.family == RiskFamily.POSSIBLE_SEPARATION })
+        assertFalse(occupied(engine.snapshot.value, id))
+        beats.cancel()
     }
 
     @Test
