@@ -168,7 +168,7 @@ private fun StatusScreen(state: NidoUiState, actions: NidoActions, open: (Step, 
     val incidents = state.engine.openIncidents
     val critical = incidents.firstOrNull(::isActiveCritical)
     if (critical != null) {
-        CriticalScreen(critical, now.wallClockMs, actions, open)
+        CriticalScreen(critical, incidents.any { it.family == RiskFamily.ALERT_PATH_COMPROMISED }, now.wallClockMs, actions, open)
         return
     }
     Scrolling {
@@ -198,7 +198,7 @@ private fun Welcome(onStart: () -> Unit) = Panel {
 }
 
 @Composable
-private fun CriticalScreen(incident: AlarmIncident, nowMs: Long, actions: NidoActions, open: (Step, DeviceId) -> Unit) = Column(
+private fun CriticalScreen(incident: AlarmIncident, pathBlocked: Boolean, nowMs: Long, actions: NidoActions, open: (Step, DeviceId) -> Unit) = Column(
     Modifier
         .fillMaxSize()
         .background(NidoColors.Red)
@@ -216,13 +216,13 @@ private fun CriticalScreen(incident: AlarmIncident, nowMs: Long, actions: NidoAc
     Seat(SeatSign.UNKNOWN, 104.dp, Color.White)
     Title(R.string.critical_title, Color.White, large = true)
     Text(stringResource(textOf(incident.family)), color = Color.White, style = MaterialTheme.typography.bodyLarge)
-    Surface(color = NidoColors.RedDeep, contentColor = Color.White, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Text(stringResource(R.string.critical_silent), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.critical_silent_detail), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
     if (incident.acknowledgement == null) {
+        Surface(color = NidoColors.RedDeep, contentColor = Color.White, shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(stringResource(if (pathBlocked) R.string.critical_sound_blocked else R.string.critical_sound), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.critical_sound_detail), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         FilledButton(R.string.action_acknowledge, Color.White, NidoColors.RedDeep) { actions.acknowledge(incident.id) }
     } else {
         Text(stringResource(R.string.critical_acknowledged), color = Color.White, style = MaterialTheme.typography.titleMedium)
@@ -273,7 +273,7 @@ private fun HealthPanel(state: NidoUiState, onDetails: () -> Unit) = Panel {
     state.health.monitoredDeviceIds.sortedBy { it.value }.forEach { id ->
         InfoRow(stringResource(R.string.row_link), stringResource(linkText(state.engine, id)))
     }
-    InfoRow(stringResource(R.string.row_alert), stringResource(R.string.row_alert_missing))
+    InfoRow(stringResource(R.string.row_alert), stringResource(R.string.row_alert_untested))
     val count = state.health.blockers.size
     if (count > 0) {
         HorizontalDivider(color = NidoColors.Line)

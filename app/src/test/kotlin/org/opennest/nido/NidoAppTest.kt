@@ -2,6 +2,7 @@ package org.opennest.nido
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.pm.ApplicationInfo
@@ -9,6 +10,7 @@ import android.content.res.XmlResourceParser
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -82,10 +84,9 @@ class NidoAppTest {
         Thread.sleep(100)
         shadowClock(Duration.ofSeconds(4))
         waitFor { runtime.engine.first { s -> s.openIncidents.any { it.family == RiskFamily.POSSIBLE_SEPARATION } } }
-        // Senza consegna reale il percorso d'avviso è dichiarato compromesso, mai accettato per finta.
-        waitFor { runtime.engine.first { s -> s.openIncidents.any { it.family == RiskFamily.ALERT_PATH_COMPROMISED } } }
-
         val risk = runtime.engine.value.openIncidents.single { it.family == RiskFamily.POSSIBLE_SEPARATION }
+        val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
+        waitUntil { notifications.getNotification("incident:${risk.id.value}", 2) != null }
         waitFor { runtime.acknowledge(risk.id).join() }
         val seen = waitFor { runtime.engine.first { s -> s.openIncidents.any { it.id == risk.id && it.acknowledgement != null } } }
         assertTrue("la presa visione non chiude il rischio", seen.openIncidents.any { it.id == risk.id })
@@ -102,6 +103,8 @@ class NidoAppTest {
         health { it.monitoredDeviceIds.isEmpty() }
         assertNoPersonalData()
     }
+
+    private fun waitUntil(condition: () -> Boolean) = waitFor { while (!condition()) delay(20) }
 
     private fun shadowClock(by: Duration) {
         org.robolectric.shadows.ShadowSystemClock.advanceBy(by)

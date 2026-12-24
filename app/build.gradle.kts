@@ -22,6 +22,7 @@ kotlin.compilerOptions.optIn.add("org.opennest.core.api.ExperimentalGattApi")
 
 dependencies {
     implementation(project(":android-runtime:foreground-service"))
+    implementation(project(":android-runtime:notification-delivery"))
     implementation(project(":android-runtime:simulated-transport"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(platform(libs.compose.bom))

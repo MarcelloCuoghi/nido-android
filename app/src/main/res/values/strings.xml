@@ -3,7 +3,7 @@
 <resources>
     <string name="app_name">Nido (sperimentale)</string>
     <string name="banner">Sperimentale: non usare come protezione</string>
-    <string name="banner_simulation">Dispositivi simulati, nessun allarme sonoro</string>
+    <string name="banner_simulation">Dispositivi simulati: gli allarmi sono prove</string>
 
     <string name="tab_status">Stato</string>
     <string name="tab_setup">Configura</string>
@@ -34,8 +34,9 @@
         <item quantity="other">Rischio critico, da %d minuti</item>
     </plurals>
     <string name="critical_title">Verifica subito il bambino</string>
-    <string name="critical_silent">Il telefono non sta suonando.</string>
-    <string name="critical_silent_detail">Suono e vibrazione non sono ancora disponibili in questa versione.</string>
+    <string name="critical_sound">Nido ha chiesto al telefono di suonare e vibrare.</string>
+    <string name="critical_sound_blocked">Notifiche, suono o vibrazione non funzionano come dovrebbero.</string>
+    <string name="critical_sound_detail">Se non senti nulla, controlla il volume degli allarmi. Nido non può sapere se il telefono suona davvero.</string>
     <string name="critical_acknowledged">Hai visto l\'avviso. Il rischio è ancora aperto.</string>
     <string name="critical_stays_open">Il rischio resta aperto finché non confermi la verifica. Il ritorno del collegamento non lo chiude.</string>
     <string name="action_acknowledge">Ho visto, vado a verificare</string>
@@ -75,7 +76,7 @@
     <string name="link_lost">Assente</string>
     <string name="link_unknown">Non noto</string>
     <string name="row_alert">Suono e vibrazione</string>
-    <string name="row_alert_missing">Non disponibili</string>
+    <string name="row_alert_untested">Non ancora provati su questo telefono</string>
     <plurals name="see_limits">
         <item quantity="one">Vedi %d limitazione</item>
         <item quantity="many">Vedi le %d limitazioni</item>
