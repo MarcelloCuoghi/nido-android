@@ -1,4 +1,4 @@
-# Kotlin, coroutines e Gradle come in opennest-core: i due build girano insieme.
+# Il build usa queste versioni anche per eseguire opennest-core, che si allinea subito dopo ogni aggiornamento fatto qui.
 [versions]
 agp = "9.5.3"
 kotlin = "2.5.0"

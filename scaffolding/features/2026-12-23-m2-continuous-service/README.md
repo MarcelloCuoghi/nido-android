@@ -44,4 +44,4 @@ Il consumo della ricerca Bluetooth si ricava solo dal confronto con una notte se
 
 ## Per M3
 
-`BluetoothDevice.connectGatt(context, autoConnect, …)`, citato da AND-019, è deprecato da API 37 a favore di `BluetoothGattConnectionSettings` (documentazione ufficiale, 2026-12-23). Con `compileSdk` 36 non cambia nulla; va deciso prima di passare a 37.
+`BluetoothDevice.connectGatt(context, autoConnect, …)`, citato da AND-019, è deprecato da API 37 a favore di `BluetoothGattConnectionSettings` (documentazione ufficiale, 2026-12-23). Con `compileSdk` 37 (2026-12-24) si resta su `connectGatt`: la variante nuova esiste solo da Android 37 e `minSdk` è 31.

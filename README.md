@@ -39,7 +39,7 @@ Servono un JDK 21, l'Android SDK (`local.properties` con `sdk.dir`, oppure `ANDR
 ./gradlew check
 ```
 
-`minSdk` 31, `compileSdk` 36 (RFC-005 §3.2). `targetSdk` 36. Gli altri moduli entrano in `settings.gradle.kts` quando hanno codice.
+`minSdk` 31, `targetSdk` 36 (RFC-005 §3.2). `compileSdk` 37.1, richiesto da Compose. Gli altri moduli entrano in `settings.gradle.kts` quando hanno codice.
 
 `./gradlew :app:assembleDebug` produce l'app della milestone M1: funziona **solo con dispositivi simulati**, suona e vibra solo per prova e non va usata come protezione.
 
