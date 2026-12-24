@@ -11,17 +11,58 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.opennest.adapters.simulator.SimulatorProfiles
+import org.opennest.adapters.simulator.SimulatorVariant
+import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
+import org.opennest.core.api.DeviceProfile
 import org.opennest.core.api.LinkCause
+import org.opennest.core.api.StateOnConnect
+import org.opennest.core.api.UpdateMode
 import org.opennest.nido.runtime.coordinator.ConnectFailedException
+import org.opennest.nido.runtime.coordinator.RuntimeDiagnostic
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BleTransportTest {
     private val id = DeviceId("d")
     private val driver = ManualDriver()
 
-    private fun TestScope.transport() =
-        BleTransport(backgroundScope, driver, BleTransportPolicy(5_000, 30_000, 2, 60_000), { LivenessProbe.Rssi })
+    private val diagnostics = mutableListOf<RuntimeDiagnostic>()
+
+    private fun TestScope.transport(profile: DeviceProfile? = null) =
+        BleTransport(backgroundScope, driver, BleTransportPolicy(5_000, 30_000, 2, 60_000), { profile }, diagnostics::add)
+
+    private fun profile(mode: UpdateMode, probe: CharacteristicRef?): DeviceProfile {
+        val variant = SimulatorVariant("test", mode, StateOnConnect.READ_AVAILABLE, if (mode == UpdateMode.HEARTBEAT) 1_000 else null)
+        return SimulatorProfiles.pad(variant).let {
+            it.copy(transportRequirements = it.transportRequirements.copy(livenessProbe = probe))
+        }
+    }
+
+    private suspend fun TestScope.probesOf(profile: DeviceProfile): List<String> {
+        driver.onOpen = { it.events.onConnection(true, STATUS_OK) }
+        val connection = transport(profile).connect(id)
+        val client = driver.clients.last()
+        advanceTimeBy(60_001)
+        client.found()
+        runCurrent()
+        return client.started.toList().also { connection.close() }
+    }
+
+    @Test
+    fun `AND-017 the probe comes from the profile and only for a sensor that reports changes`() = runTest {
+        assertEquals(listOf("discover", "read a"), probesOf(profile(UpdateMode.ON_CHANGE, REF)))
+        assertEquals(emptyList<String>(), probesOf(profile(UpdateMode.HEARTBEAT, REF)))
+        assertEquals(emptyList<String>(), probesOf(profile(UpdateMode.READ_ON_DEMAND, REF)))
+        assertTrue(diagnostics.none { it is RuntimeDiagnostic.LivenessUnverified })
+    }
+
+    @Test
+    fun `a missing probe is reported`() = runTest {
+        val profile = profile(UpdateMode.ON_CHANGE, null)
+        assertEquals(emptyList<String>(), probesOf(profile))
+        assertTrue(RuntimeDiagnostic.LivenessUnverified(profile.profileId) in diagnostics)
+    }
 
     @Test
     fun `AND-019 after the direct attempts the request stays open without a limit`() = runTest {

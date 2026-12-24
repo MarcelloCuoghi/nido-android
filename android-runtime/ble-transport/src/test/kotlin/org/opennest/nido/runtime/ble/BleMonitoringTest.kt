@@ -22,6 +22,7 @@ import org.opennest.core.alarm.IncidentLifecycle
 import org.opennest.core.alarm.RiskFamily
 import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
+import org.opennest.core.api.DeviceProfile
 import org.opennest.core.api.FirmwareInfo
 import org.opennest.core.api.LinkCause
 import org.opennest.core.api.LoadState
@@ -52,7 +53,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class BleMonitoringTest {
     private val pad = SimulatorProfiles.pad(
         SimulatorVariant("change-read", UpdateMode.ON_CHANGE, StateOnConnect.READ_AVAILABLE, connectSampleFresh = true),
-    )
+    ).let { it.copy(transportRequirements = it.transportRequirements.copy(livenessProbe = anyCharacteristicOf(it))) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clock = VirtualClock()
     private val scheduler = VirtualScheduler(clock)
@@ -66,17 +67,18 @@ class BleMonitoringTest {
         Synthetic.safetyPolicy.copy(byProfile = mapOf(pad.profileId to ProfilePolicy(emptyMap(), 3_000, 5_000, 2_000))),
         Synthetic.alarmPolicy, AuditIdentity("p", "test"),
     )
-    private val anyCharacteristic = runBlocking {
-        SimulatedDevice(pad).connect().services().first().let { CharacteristicRef(it.uuid, it.characteristicUuids.last()) }
-    }
     private val transport = BleTransport(
         scope, radio, BleTransportPolicy(operationTimeoutMs = 300, directTimeoutMs = 300, directAttempts = 2, linkLivenessMs = 200),
-        { LivenessProbe.Read(anyCharacteristic) }, diagnostics::add,
+        { pad }, diagnostics::add,
     )
     private val runtime = MonitoringCoordinator(
         scope, engine, Config(), Platform(), transport, listOf(SimulatorAdapter(listOf(pad), readIntervalMs = 100)), clock,
         targetSdk = 36, diagnostics::add,
     )
+
+    private fun anyCharacteristicOf(profile: DeviceProfile) = runBlocking {
+        SimulatedDevice(profile).connect().services().first().let { CharacteristicRef(it.uuid, it.characteristicUuids.last()) }
+    }
 
     private inner class Config : RuntimeConfigStore {
         private val counters = ConcurrentHashMap<DeviceId, Long>()

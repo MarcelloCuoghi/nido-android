@@ -242,7 +242,7 @@ class GattSessionTest {
     @Test
     fun `AND-T31c a peripheral that stops answering is found by the probe`() = runTest {
         val (session, client) = ready()
-        session.watch(LivenessProbe.Read(REF), 1_000)
+        session.watch(REF, 1_000)
         repeat(3) {
             advanceTimeBy(1_000)
             runCurrent()
@@ -260,15 +260,15 @@ class GattSessionTest {
     @Test
     fun `AND-017 the time spent in the queue does not delay the next probe`() = runTest {
         val (session, client) = ready()
-        session.watch(LivenessProbe.Rssi, 1_000)
+        session.watch(OTHER_REF, 1_000)
         val read = async { session.read(REF) }
         advanceTimeBy(1_600)
         client.events.onRead(REF, byteArrayOf(1), STATUS_OK)
         read.await()
         runCurrent()
-        client.events.onRssi(STATUS_OK)
+        client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
         advanceTimeBy(401) // 2 001 ms dall'inizio: la prima prova era partita a 1 000
-        assertEquals(listOf("read a", "rssi", "rssi"), client.started)
+        assertEquals(listOf("read a", "read b", "read b"), client.started)
         session.close()
     }
 
@@ -295,7 +295,6 @@ class GattSessionTest {
     fun `a missing permission is a failed operation`() = runTest {
         val session = GattSession(backgroundScope, TIMEOUT, RuntimeDiagnostics.NONE)
         session.opened(object : GattClient by ManualClient(false, session) {
-            override fun readRssi(): GattFailure? = throw SecurityException()
             override fun discoverServices(): GattFailure? = throw SecurityException()
         })
         assertEquals(GattFailure.NOT_PERMITTED, failure(session.read(REF)))
@@ -331,13 +330,13 @@ class GattSessionTest {
     }
 
     @Test
-    fun `an rssi error closes the link and the probe waits for the first interval`() = runTest {
+    fun `a probe error closes the link and the probe waits for the first interval`() = runTest {
         val (session, client) = ready()
-        session.watch(LivenessProbe.Rssi, 1_000)
+        session.watch(REF, 1_000)
         advanceTimeBy(999)
         assertTrue(client.started.isEmpty())
         advanceTimeBy(2)
-        client.events.onRssi(0x85)
+        client.events.onRead(REF, ByteArray(0), 0x85)
         runCurrent()
         assertEquals(listOf(LinkCause.TIMEOUT to 0x85), ended)
     }

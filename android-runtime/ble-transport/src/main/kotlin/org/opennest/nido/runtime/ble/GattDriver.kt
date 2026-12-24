@@ -31,8 +31,6 @@ interface GattClient {
     /** Attiva o disattiva le notifiche, compresa la scrittura del CCCD. */
     fun setNotifications(ref: CharacteristicRef, enabled: Boolean): GattFailure?
 
-    fun readRssi(): GattFailure?
-
     /** Interrompe il tentativo o la connessione e libera la radio. Non lancia e non sospende. */
     fun close()
 }
@@ -58,8 +56,6 @@ interface GattEvents {
     fun onWrite(ref: CharacteristicRef, status: Int)
 
     fun onSubscription(ref: CharacteristicRef, status: Int)
-
-    fun onRssi(status: Int)
 
     fun onNotification(ref: CharacteristicRef, value: ByteArray)
 
