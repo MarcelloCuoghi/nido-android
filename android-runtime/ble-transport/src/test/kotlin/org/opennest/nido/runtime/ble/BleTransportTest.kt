@@ -298,7 +298,34 @@ class BleTransportTest {
         runCurrent()
         advanceTimeBy(5_001)
         assertTrue("nessuna risposta", connection.lost.isCompleted)
+        assertTrue(diagnostics.any { it is RuntimeDiagnostic.HeartbeatSilent && it.silentMs > 900_000 })
         assertEquals(LinkCause.TIMEOUT, connection.lost.await())
+    }
+
+    /** Dopo la fine della sottoscrizione decide la prova: un errore non dimostra nulla, dati arrivati intanto sì. */
+    @Test
+    fun `AND-T49 after the subscription has ended a failed read closes the link`() = runTest {
+        for (dataMeanwhile in listOf(true, false)) {
+            val (connection, client) = watched(transport(beat))
+            val collecting = backgroundScope.launch { connection.link.notifications(REF).collect {} }
+            runCurrent()
+            client.events.onSubscription(REF, STATUS_OK)
+            launch { connection.link.read(OTHER_REF) }
+            runCurrent()
+            client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+            collecting.cancel()
+            runCurrent()
+            client.events.onSubscription(REF, STATUS_OK)
+            runCurrent()
+            client.started.clear()
+            advanceTimeBy(20_001)
+            assertEquals(listOf("read b"), client.started)
+            if (dataMeanwhile) client.events.onNotification(REF, byteArrayOf(1))
+            client.events.onRead(OTHER_REF, ByteArray(0), 0x85)
+            runCurrent()
+            assertEquals(!dataMeanwhile, connection.lost.isCompleted)
+            connection.close()
+        }
     }
 
     /** La sottoscrizione è stata rifiutata o è finita: senza una lettura riuscita vale il silenzio. */
@@ -344,6 +371,7 @@ class BleTransportTest {
                 beat, policy.copy(heartbeatSilenceMs = silence?.let { mapOf(beat.profileId to it) }.orEmpty()), safety.copy(coTravelMinMs = coTravelMs),
             )
         }.getOrNull()
+        assertTrue(runCatching { heartbeatSilenceOf(beat, policy.copy(operationTimeoutMs = 20_001), safety) }.isFailure)
         assertEquals(15_000L, limit(15_000))
         assertEquals(20_000L, limit(20_000))
         for (invalid in listOf(limit(14_999), limit(20_001), limit(null), limit(18_000, coTravelMs = 18_000))) assertEquals(null, invalid)

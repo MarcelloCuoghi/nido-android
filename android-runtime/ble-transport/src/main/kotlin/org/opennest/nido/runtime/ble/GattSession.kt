@@ -204,6 +204,10 @@ internal class GattSession(
     @Volatile
     private var onTraffic: () -> Unit = {}
 
+    /** Prova del silenzio in corso. */
+    @Volatile
+    private var unanswered = false
+
     /**
      * Chiude con `TIMEOUT` se per [limitMs] non arriva nulla: né notifiche, di qualunque caratteristica, né risposte riuscite
      * (AND-026). Senza sottoscrizioni attive, per esempio con un firmware non supportato, la periferica non ha modo di
@@ -223,13 +227,22 @@ internal class GattSession(
                     continue
                 }
                 val probe = synchronized(lock) { lastRead.takeIf { listening.isEmpty() } }
-                if (probe != null && read(probe) is GattResult.Ok) continue
+                if (probe != null) {
+                    unanswered = true
+                    val alive = read(probe) is GattResult.Ok
+                    unanswered = false
+                    // Durante una prova fallita possono essere arrivati dei dati.
+                    if (alive || now() - checkNotNull(heardAt) < limitMs) continue
+                }
                 break
             }
             onSilence(now() - checkNotNull(heardAt))
             end(LinkCause.TIMEOUT)
         }
-        lost.invokeOnCompletion { job.cancel() }
+        lost.invokeOnCompletion {
+            job.cancel()
+            if (unanswered) onSilence(now() - checkNotNull(heardAt)) // ha chiuso il limite dell'operazione
+        }
     }
 
     /** Il processo è sveglio: una prova scaduta parte subito, un silenzio scaduto chiude subito. */

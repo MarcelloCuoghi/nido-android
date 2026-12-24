@@ -53,6 +53,8 @@ internal fun heartbeatSilenceOf(profile: DeviceProfile, policy: BleTransportPoli
     val maxAge = requireNotNull(limits.maxObservationAgeMs[profile.primarySignal]) { "età massima mancante" }
     val silence = requireNotNull(policy.heartbeatSilenceMs[profile.profileId]) { "heartbeatSilenceMs mancante" }
     require(silence in maxAge..maxAge + limits.syncTimeoutMs && silence < safety.coTravelMinMs) { "heartbeatSilenceMs fuori dai limiti" }
+    // Altrimenti una prima operazione lenta sembrerebbe un silenzio, a ogni connessione.
+    require(policy.operationTimeoutMs <= silence) { "operationTimeoutMs oltre heartbeatSilenceMs" }
     return silence
 }
 

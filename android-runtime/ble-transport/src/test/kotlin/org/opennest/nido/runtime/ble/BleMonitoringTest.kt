@@ -191,6 +191,7 @@ class BleMonitoringTest {
         val ended = diagnostics.count { it is RuntimeDiagnostic.LinkEnded }
         delay(1_500)
         assertEquals("nessuna chiusura", ended, diagnostics.count { it is RuntimeDiagnostic.LinkEnded })
+        assertTrue(engine.snapshot.value.openIncidents.none { it.family == RiskFamily.POSSIBLE_SEPARATION })
         radio.frozen = true
         eventually { diagnostics.count { it is RuntimeDiagnostic.LinkEnded } > ended } // ma se muore si rileva
         untilSeparation()
