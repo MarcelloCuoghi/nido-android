@@ -3,7 +3,9 @@ package org.opennest.nido.runtime.recovery
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -11,6 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31, 36])
@@ -29,6 +32,26 @@ class AlertTestRecordTest {
         record.save(false)
         assertFalse(record.passed)
         assertFalse(passed())
+    }
+
+    /** La scrittura fallisce, per esempio a memoria piena. */
+    @Test
+    fun `an old pass never comes back`() {
+        val record = AlertTestRecord(context)
+        record.save(true)
+        File(context.noBackupFilesDir, "alert-test.tmp").mkdirs()
+        record.save(false)
+        assertFalse(passed())
+    }
+
+    @Test
+    fun `the pending alarm survives the process`() {
+        val record = AlertTestRecord(context)
+        assertNull(record.dueAt)
+        record.saveDueAt(30_000)
+        assertEquals(30_000L, AlertTestRecord(context).dueAt)
+        record.saveDueAt(null)
+        assertNull(AlertTestRecord(context).dueAt)
     }
 
     @Test

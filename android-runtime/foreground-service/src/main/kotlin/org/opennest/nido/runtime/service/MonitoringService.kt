@@ -90,7 +90,9 @@ class MonitoringService : Service() {
             return refused(e) // permesso Bluetooth mancante (Android 14+)
         }
         host.onServiceStart(denied = false, reason = null)
-        if (updates == null) updates = scope.launch { followState() }
+        // Si riparte a ogni avvio: uno stop già deciso per l'avvio precedente va rivalutato.
+        updates?.cancel()
+        updates = scope.launch { followState(startId) }
         // Se il sistema ricrea il servizio si passa da qui con un intent nullo. Non è un ripristino garantito.
         return START_STICKY
     }
@@ -102,13 +104,14 @@ class MonitoringService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun followState() {
+    /** Con [startId] lo stop non vale se nel frattempo è arrivato un altro avvio. */
+    private suspend fun followState(startId: Int) {
         val manager = getSystemService(NotificationManager::class.java)
         combine(host.health, host.engine, host.alertTestRunning) { health, engine, testing ->
             if (!testing && canStop(health, engine)) null else textOf(health, engine, testing)
         }
             .distinctUntilChanged()
-            .collect { text -> if (text == null) stopSelf() else manager.notify(NOTIFICATION_ID, notification(text)) }
+            .collect { text -> if (text == null) stopSelf(startId) else manager.notify(NOTIFICATION_ID, notification(text)) }
     }
 
     override fun onCreate() {

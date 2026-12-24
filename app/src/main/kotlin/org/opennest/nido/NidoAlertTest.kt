@@ -107,6 +107,7 @@ private fun Question(text: Int, answer: Boolean?, onAnswer: (Boolean) -> Unit) =
 private fun Report(report: AlertTestReport) = Panel {
     if (report.passed) Text(stringResource(R.string.test_passed_text), style = MaterialTheme.typography.bodyLarge)
     if (report.alarmMissed) Text(stringResource(R.string.test_alarm_missed), style = MaterialTheme.typography.bodyLarge)
+    if (report.openedTooSoon) Text(stringResource(R.string.test_opened_too_soon), style = MaterialTheme.typography.bodyLarge)
     if (report.serviceRefused) Text(stringResource(R.string.test_service_refused), style = MaterialTheme.typography.bodyLarge)
     AlertTest.CHANNELS.forEach { channel ->
         val problem = when (channel) {

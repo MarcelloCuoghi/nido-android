@@ -2,6 +2,7 @@ package org.opennest.nido
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,9 +45,10 @@ private val BLOCKED = DeliveryOutcome(DeliveryStatus.BLOCKED, null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AlertTestTest {
-    private class Phone : AlertTestPhone {
+    private inner class Phone : AlertTestPhone {
+        override var dueAt: Long? = null
         override val appVisible = MutableStateFlow(true)
-        override var obstacle: TestObstacle? = null
+        var obstacle: TestObstacle? = null
         override var screenOn = false
         override var serviceRunning = false
         var alarm: Long? = null
@@ -54,13 +57,19 @@ class AlertTestTest {
         var service: CompletableDeferred<Unit>? = null
         var awakeMs = 0L
 
+        override suspend fun obstacle() = obstacle
+
         override fun arm(delayMs: Long): Boolean {
-            if (alarmAllowed) alarm = delayMs
+            if (alarmAllowed) {
+                alarm = delayMs
+                dueAt = clock() + delayMs
+            }
             return alarmAllowed
         }
 
         override fun disarm() {
             alarm = null
+            dueAt = null
         }
 
         override fun keepAwake(ms: Long) {
@@ -75,31 +84,41 @@ class AlertTestTest {
 
     private class Delivery : AlertDelivery {
         val sent = mutableListOf<AlarmIntent>()
+        val done = mutableListOf<AlarmIntent>()
         val outcomes = mutableMapOf<DeliveryChannel, DeliveryOutcome>()
         var stuck: DeliveryChannel? = null
+
+        /** Come una chiamata di sistema: l'annullamento non la interrompe. */
+        var slow: CompletableDeferred<Unit>? = null
         override val updates = MutableSharedFlow<DeliveryUpdate>()
 
         override suspend fun execute(intent: AlarmIntent): DeliveryOutcome {
             sent += intent
             if (intent.channel == stuck) awaitCancellation()
+            if (intent.channel == LOCAL_AUDIO) slow?.let { withContext(NonCancellable) { it.await() } }
+            done += intent
             return outcomes[intent.channel] ?: ACCEPTED
         }
 
         fun of(kind: IntentKind) = sent.filter { it.kind == kind }
     }
 
+    private var clock: () -> Long = { 0 }
     private val phone = Phone()
     private val delivery = Delivery()
     private val saved = mutableListOf<Boolean>()
 
-    private fun TestScope.newTest() =
-        AlertTest(backgroundScope, phone, delivery, AlertTestTiming(30_000, 30_000, 5_000, 45_000), { currentTime }) { saved += it }
+    private fun TestScope.newTest(): AlertTest {
+        clock = { currentTime }
+        return AlertTest(backgroundScope, phone, delivery, AlertTestTiming(30_000, 30_000, 5_000, 45_000), clock) { saved += it }
+    }
 
     /** Fino all'allarme, a schermo spento. */
     private suspend fun TestScope.ringing(): AlertTest = newTest().also {
         it.start()
         runCurrent()
         phone.appVisible.value = false
+        advanceTimeBy(30_000)
         runCurrent()
         it.onAlarm()
         runCurrent()
@@ -116,17 +135,17 @@ class AlertTestTest {
         val test = ringing()
         assertEquals(AlertTestState.Running, test.state.value)
         assertTrue(test.running.value)
-        assertEquals("prima dell'avviso l'esito vecchio non vale più", listOf(false), saved)
+        assertEquals("l'esito vecchio non vale più", listOf(false), saved)
         assertTrue(phone.awakeMs >= 45_000)
         val alerts = delivery.of(IntentKind.ALERT)
         assertEquals(ALL, alerts.map { it.channel }.toSet())
         assertTrue(alerts.all { it.incidentId == ALERT_TEST_INCIDENT && it.level == AlarmLevel.CRITICAL && it.deviceId == null })
         assertEquals(setOf(LOCAL_AUDIO, VIBRATION), alerts.filter { it.continuous }.map { it.channel }.toSet())
 
+        advanceTimeBy(5_100)
+        assertTrue(delivery.of(IntentKind.ALERT_STOP).isEmpty())
         phone.appVisible.value = true
-        advanceTimeBy(4_900)
-        assertTrue("durata minima", delivery.of(IntentKind.ALERT_STOP).isEmpty())
-        advanceTimeBy(200)
+        runCurrent()
         val stops = delivery.of(IntentKind.ALERT_STOP)
         assertEquals(ALL, stops.map { it.channel }.toSet())
         assertTrue(stops.all { stop -> stop.intentSeq > alerts.maxOf { it.intentSeq } })
@@ -188,7 +207,7 @@ class AlertTestTest {
     }
 
     @Test
-    fun `AND-T21 a different path is not a test and leaves the old outcome`() = runTest {
+    fun `AND-T21 a different path is not a test`() = runTest {
         suspend fun invalid(reason: InvalidTest, change: () -> Unit) {
             val test = newTest()
             test.start()
@@ -211,7 +230,7 @@ class AlertTestTest {
         refused.start()
         assertEquals(AlertTestState.Invalid(InvalidTest.NOT_ALLOWED), refused.state.value)
         assertTrue(delivery.sent.isEmpty())
-        assertTrue(saved.isEmpty())
+        assertEquals("non avviabile: l'esito vecchio resta", List(4) { false }, saved)
     }
 
     @Test
@@ -240,7 +259,7 @@ class AlertTestTest {
         runCurrent()
         assertNull(phone.alarm)
         assertEquals(AlertTestState.Idle, test.state.value)
-        assertTrue(saved.isEmpty())
+        assertEquals(listOf(false), saved)
     }
 
     @Test
@@ -251,18 +270,16 @@ class AlertTestTest {
         phone.appVisible.value = false
         runCurrent()
         assertEquals(AlertTestState.Invalid(InvalidTest.ALARM_REFUSED), refused.state.value)
-        assertTrue(saved.isEmpty())
 
         phone.alarmAllowed = true
         val missed = newTest()
         missed.start()
         runCurrent()
-        advanceTimeBy(60_001)
+        advanceTimeBy(60_002)
         phone.appVisible.value = true
         runCurrent()
         assertEquals(AlertTestState.Done(AlertTestReport(alarmMissed = true)), missed.state.value)
         assertNull(phone.alarm)
-        assertEquals(listOf(false), saved)
 
         phone.serviceAllowed = false
         val denied = ringing()
@@ -282,10 +299,95 @@ class AlertTestTest {
         assertEquals(listOf(false), saved)
     }
 
+    @Test
+    fun `AND-T21 a late alarm fails, also in a new process`() = runTest {
+        val test = newTest()
+        test.start()
+        phone.appVisible.value = false
+        runCurrent()
+        advanceTimeBy(60_002)
+        val restarted = newTest()
+        restarted.resume()
+        for (late in listOf(test, restarted)) {
+            phone.dueAt = 30_000
+            late.onAlarm()
+            assertEquals(AlertTestState.Done(AlertTestReport(alarmMissed = true)), late.state.value)
+        }
+        assertTrue(delivery.sent.isEmpty())
+        assertFalse(true in saved)
+    }
+
+    @Test
+    fun `AND-T21 opening the app too soon fails`() = runTest {
+        val test = ringing()
+        advanceTimeBy(4_900)
+        phone.appVisible.value = true
+        runCurrent()
+        assertEquals(3, delivery.of(IntentKind.ALERT_STOP).size)
+        assertEquals(AlertTestState.Done(AlertTestReport(openedTooSoon = true)), test.state.value)
+        assertFalse(test.running.value)
+        assertFalse(true in saved)
+    }
+
+    /** Il processo è terminato durante l'attesa. */
+    @Test
+    fun `a new process never leaves the alarm behind`() = runTest {
+        phone.appVisible.value = false
+        newTest().resume() // nessuna prova in attesa
+        runCurrent()
+        phone.arm(30_000)
+        val early = newTest()
+        early.resume()
+        runCurrent()
+        assertEquals("app nascosta: l'allarme resta", 30_000L, phone.alarm)
+        phone.appVisible.value = true
+        runCurrent()
+        assertNull(phone.alarm)
+        assertEquals(AlertTestState.Idle, early.state.value)
+
+        phone.appVisible.value = false
+        phone.arm(30_000)
+        val missed = newTest()
+        missed.resume()
+        advanceTimeBy(60_002)
+        phone.appVisible.value = true
+        runCurrent()
+        assertNull(phone.alarm)
+        assertEquals(AlertTestState.Done(AlertTestReport(alarmMissed = true)), missed.state.value)
+    }
+
+    @Test
+    fun `an alarm cancelled while it was on its way does nothing`() = runTest {
+        val test = newTest()
+        test.start()
+        phone.appVisible.value = false
+        runCurrent()
+        test.cancel()
+        test.onAlarm()
+        assertEquals(AlertTestState.Idle, test.state.value)
+        assertTrue(delivery.sent.isEmpty())
+    }
+
+    /** Chi annulla non aspetta una chiamata bloccata; lo stop resta in coda e spegne il suono quando finisce. */
+    @Test
+    fun `a stuck system call never blocks who cancels`() = runTest {
+        val slow = CompletableDeferred<Unit>().also { delivery.slow = it }
+        val test = ringing()
+        val cancelling = launch { test.cancel() }
+        advanceTimeBy(5_100)
+        assertTrue(cancelling.isCompleted)
+        assertFalse(test.running.value)
+        delivery.done.clear()
+        slow.complete(Unit)
+        runCurrent()
+        assertTrue(delivery.done.any { it.kind == IntentKind.ALERT_STOP && it.channel == LOCAL_AUDIO })
+    }
+
     /** Il broadcast ha un limite di tempo: chi attende può rinunciare mentre il servizio parte. */
     @Test
     fun `giving up the wait does not break the test`() = runTest {
         phone.appVisible.value = false
+        phone.arm(30_000)
         val service = CompletableDeferred<Unit>().also { phone.service = it }
         val test = newTest()
         val waiting = launch { test.onAlarm() }

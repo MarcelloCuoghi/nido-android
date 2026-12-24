@@ -155,6 +155,19 @@ class MonitoringServiceTest {
         assertFalse(MonitoringService.isRunning)
     }
 
+    /** Uno stop deciso per l'avvio precedente non deve fermare quello nuovo. */
+    @Test
+    fun `a stop applies only to the start it was decided for`() {
+        app.health.value = health(ProtectionReadiness.SETUP_REQUIRED, monitored = false)
+        controller.create().get().onStartCommand(null, 0, 4)
+        idle()
+        assertEquals(4, shadowOf(service).stopSelfId)
+        service.onStartCommand(null, 0, 5)
+        idle()
+        assertEquals(5, shadowOf(service).stopSelfId)
+        controller.destroy()
+    }
+
     @Test
     fun `an unknown state never stops it`() {
         val none = health(ProtectionReadiness.SETUP_REQUIRED, monitored = false)

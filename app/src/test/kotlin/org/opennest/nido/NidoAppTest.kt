@@ -1,7 +1,6 @@
 package org.opennest.nido
 
 import android.Manifest
-import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
@@ -29,7 +28,9 @@ import org.opennest.core.engine.EnginePhase
 import org.opennest.nido.runtime.coordinator.ProtectionReadiness
 import org.opennest.nido.runtime.coordinator.RuntimeBlocker
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
+import org.opennest.nido.runtime.service.MonitoringService
 import org.opennest.nido.runtime.service.WakeAlarm
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -77,9 +78,7 @@ class NidoAppTest {
         assertEquals(EnginePhase.RUNNING, waitFor { runtime.engine.first { it.phase != EnginePhase.STARTING } }.phase)
     }
 
-    /** AND-T21: dall'allarme al servizio e all'esito. Poi l'abilitazione ferma una prova in corso. */
-    @Test
-    fun `alert test`() {
+    private fun readyForAlertTest() {
         shadowOf(app as Application).grantPermissions(
             Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.POST_NOTIFICATIONS,
         )
@@ -87,21 +86,62 @@ class NidoAppTest {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         app.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
         shadowOf(app.getSystemService(PowerManager::class.java)).turnScreenOn(false)
+        waitFor { runtime.onAppVisible().join() }
+    }
+
+    private fun armAlertTest() {
+        runtime.appVisible.value = true
+        waitFor { runtime.startAlertTest().join() }
+        assertEquals(AlertTestState.Armed, runtime.alertTest.value)
+        runtime.appVisible.value = false
+        waitUntil { runtime.testRecord.dueAt != null }
+    }
+
+    /** I controlli letti da Android: senza, una prova diversa da un allarme vero potrebbe risultare superata. */
+    @Test
+    fun `alert test checks`() {
+        readyForAlertTest()
+        fun outcome(): AlertTestState {
+            armAlertTest()
+            app.monitoringHost.onWakeAlarm(WakeAlarm.ALERT_TEST) {}
+            return waitFor { runtime.alertTest.first { it != AlertTestState.Armed } }
+        }
+        val power = shadowOf(app.getSystemService(PowerManager::class.java))
+        power.turnScreenOn(true)
+        assertEquals(AlertTestState.Invalid(InvalidTest.SCREEN_ON), outcome())
+        power.turnScreenOn(false)
+
+        val service = Robolectric.buildService(MonitoringService::class.java).create()
+        assertEquals(AlertTestState.Invalid(InvalidTest.SERVICE_RUNNING), outcome())
+        service.destroy()
+
+        val volume = app.getSystemService(AudioManager::class.java)
+        armAlertTest()
+        volume.setStreamVolume(AudioManager.STREAM_ALARM, 0, 0)
+        app.monitoringHost.onWakeAlarm(WakeAlarm.ALERT_TEST) {}
+        waitFor { runtime.alertTest.first { it == AlertTestState.Invalid(InvalidTest.NOT_ALLOWED) } }
+        volume.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
+
+        assertEquals(AlertTestState.Running, outcome())
+        waitUntil { shadowOf(app as Application).nextStartedService != null }
+        app.monitoringHost.onServiceStart(denied = true, reason = "test")
+        waitFor { runtime.alertTest.first { it == AlertTestState.Done(AlertTestReport(serviceRefused = true)) } }
+    }
+
+    /** AND-T21: dall'allarme al servizio e all'esito. Poi l'abilitazione ferma una prova in corso. */
+    @Test
+    fun `alert test`() {
+        readyForAlertTest()
         val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
-        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
         val service = "org.opennest.nido.runtime.service.MonitoringService"
         fun shown() = notifications.getNotification("incident:nido-alert-test", 2) != null
         fun ring() {
-            runtime.appVisible.value = true
-            health { testObstacle(it, runtime.engine.value) == null }
-            waitFor { runtime.startAlertTest().join() }
-            assertEquals(AlertTestState.Armed, runtime.alertTest.value)
-            runtime.appVisible.value = false
-            waitUntil { alarms.scheduledAlarms.isNotEmpty() }
+            armAlertTest()
             app.monitoringHost.onWakeAlarm(WakeAlarm.ALERT_TEST) {}
             waitUntil { shadowOf(app as Application).nextStartedService?.component?.className == service }
             app.monitoringHost.onServiceStart(denied = false, reason = null)
             waitUntil(::shown)
+            Thread.sleep(5_200) // durata minima
         }
         waitFor { runtime.onAppVisible().join() }
         health { RuntimeBlocker.ALERT_TEST_NOT_PASSED in it.blockers }

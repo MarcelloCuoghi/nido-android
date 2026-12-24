@@ -150,9 +150,9 @@
     <string name="test_title">Prova l\'avviso a schermo spento</string>
     <string name="test_text">Dopo l\'avvio spegni lo schermo. Circa mezzo minuto dopo il telefono suona e vibra come in un allarme, ma è solo una prova. Per fermarla, apri Nido. Una prova riuscita non promette che un allarme futuro arrivi.</string>
     <string name="test_armed_title">Spegni lo schermo adesso</string>
-    <string name="test_armed_text">Posa il telefono e aspetta circa mezzo minuto senza aprire Nido. Quando suona, guarda la notifica e poi apri Nido.</string>
+    <string name="test_armed_text">Posa il telefono e aspetta circa mezzo minuto senza aprire Nido. Quando suona, lascialo suonare almeno cinque secondi e guarda la notifica sullo schermo bloccato. Poi apri Nido.</string>
     <string name="test_running">Prova in corso</string>
-    <string name="test_ask_title">Che cosa hai notato?</string>
+    <string name="test_ask_title">Che cosa hai notato prima di aprire Nido?</string>
     <string name="test_ask_sound">Hai sentito il suono?</string>
     <string name="test_ask_vibration">Hai sentito la vibrazione?</string>
     <string name="test_ask_notification">Hai visto la notifica?</string>
@@ -162,6 +162,7 @@
     <string name="test_passed_text">Vale fino al prossimo aggiornamento di Android o di Nido.</string>
     <string name="test_failed_title">Prova non superata</string>
     <string name="test_alarm_missed">Il telefono non ha avviato la prova all\'ora prevista.</string>
+    <string name="test_opened_too_soon">Hai aperto Nido troppo presto. Ripeti e lascia suonare il telefono almeno cinque secondi.</string>
     <string name="test_service_refused">Android non ha permesso a Nido di avviarsi a schermo spento.</string>
     <string name="test_refused">Bloccato dal telefono</string>
     <string name="test_not_perceived">Non notato</string>

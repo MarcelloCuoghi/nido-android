@@ -20,9 +20,22 @@ class AlertTestRecord(context: Context) {
     var passed: Boolean = runCatching { file.readText() }.getOrNull() == versions
         private set
 
-    /** Un esito che non si riesce a salvare vale solo per questo processo. */
+    private val dueFile = File(context.noBackupFilesDir, "alert-test-due")
+
+    /** Ora prevista dell'allarme della prova in attesa (`elapsedRealtime`). */
+    @Volatile
+    var dueAt: Long? = runCatching { dueFile.readText().toLong() }.getOrNull()
+        private set
+
+    fun saveDueAt(at: Long?) {
+        if (at == dueAt) return
+        dueAt = at
+        runCatching { if (at == null) dueFile.delete() else writeDurably(dueFile, at.toString()) }
+    }
+
+    /** Un esito superato che non si riesce a salvare vale solo per questo processo. Quello vecchio non deve tornare. */
     fun save(passed: Boolean) {
         this.passed = passed
-        runCatching { writeDurably(file, if (passed) versions else "") }
+        runCatching { writeDurably(file, if (passed) versions else "") }.onFailure { file.delete() }
     }
 }

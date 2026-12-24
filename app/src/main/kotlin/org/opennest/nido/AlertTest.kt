@@ -5,14 +5,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,15 +37,17 @@ internal enum class TestObstacle { NOT_READY, MONITORING, BLUETOOTH_PERMISSION, 
 internal enum class InvalidTest { NOT_ALLOWED, ALARM_REFUSED, SCREEN_ON, APP_VISIBLE, SERVICE_RUNNING }
 
 internal data class AlertTestReport(
-    /** L'allarme esatto non è scattato. */
+    /** L'allarme esatto non è scattato, o è scattato troppo tardi. */
     val alarmMissed: Boolean = false,
+    /** App aperta prima della durata minima: ad app visibile il suono può partire anche dove in background è bloccato. */
+    val openedTooSoon: Boolean = false,
     val serviceRefused: Boolean = false,
     /** Canali rifiutati dal telefono o che si sono interrotti. */
     val refused: Set<DeliveryChannel> = emptySet(),
     /** Canali che l'utente non ha percepito. */
     val notPerceived: Set<DeliveryChannel> = emptySet(),
 ) {
-    val passed: Boolean get() = !alarmMissed && !serviceRefused && refused.isEmpty() && notPerceived.isEmpty()
+    val passed: Boolean get() = !alarmMissed && !openedTooSoon && !serviceRefused && refused.isEmpty() && notPerceived.isEmpty()
 }
 
 internal sealed interface AlertTestState {
@@ -90,9 +90,14 @@ internal data class AlertTestTiming(
 /** Ciò che il test usa del telefono. */
 internal interface AlertTestPhone {
     val appVisible: StateFlow<Boolean>
-    val obstacle: TestObstacle?
+
+    /** Ora prevista dell'allarme impostato, o `null`. Sopravvive al processo; stessa base dei tempi di [AlertTest]. */
+    val dueAt: Long?
     val screenOn: Boolean
     val serviceRunning: Boolean
+
+    /** Riletto dal telefono a ogni chiamata. */
+    suspend fun obstacle(): TestObstacle?
 
     /** Allarme esatto; `false` se rifiutato. Quando scatta si chiama [AlertTest.onAlarm]. */
     fun arm(delayMs: Long): Boolean
@@ -133,37 +138,52 @@ internal class AlertTest(
     suspend fun start() = lock.withLock {
         if (mutableRunning.value) return@withLock
         arming?.cancelAndJoin()
-        if (phone.obstacle != null) {
+        phone.disarm()
+        if (phone.obstacle() != null) {
             mutableState.value = AlertTestState.Invalid(InvalidTest.NOT_ALLOWED)
             return@withLock
         }
+        // Subito: così allarme mai scattato, processo terminato e domande senza risposta valgono come non superato.
+        save(false)
         mutableState.value = AlertTestState.Armed
         arming = scope.launch { armWhenHidden() }
     }
 
     /** L'allarme parte solo con l'app non visibile: altrimenti il servizio partirebbe per la visibilità recente. */
     private suspend fun armWhenHidden() {
-        var armedAt: Long? = null
         phone.appVisible.first { visible ->
-            val since = armedAt
             when {
                 !visible -> {
-                    armedAt = now()
                     val refused = !phone.arm(timing.delayMs)
                     if (refused) mutableState.value = AlertTestState.Invalid(InvalidTest.ALARM_REFUSED)
                     refused
                 }
-                since != null && now() - since > timing.delayMs + timing.toleranceMs -> {
+                isLate(phone.dueAt) -> {
                     phone.disarm()
                     finish(AlertTestReport(alarmMissed = true))
                     true
                 }
                 else -> {
                     phone.disarm()
-                    armedAt = null
                     false
                 }
             }
+        }
+    }
+
+    private fun isLate(dueAt: Long?) = dueAt != null && now() - dueAt > timing.toleranceMs
+
+    /**
+     * Da chiamare all'avvio del processo, prima di [onAlarm]. Se il processo è terminato durante l'attesa, all'apertura
+     * dell'app la prova si chiude: non deve suonare quando nessuno se l'aspetta più.
+     */
+    suspend fun resume() = lock.withLock {
+        if (phone.dueAt == null) return@withLock
+        arming = scope.launch {
+            phone.appVisible.first { it }
+            val late = isLate(phone.dueAt)
+            phone.disarm()
+            if (late) finish(AlertTestReport(alarmMissed = true))
         }
     }
 
@@ -180,9 +200,15 @@ internal class AlertTest(
     /** L'allarme può arrivare in un processo nuovo, che non ricorda di averlo impostato. Ritorna a servizio avviato. */
     suspend fun onAlarm() = lock.withLock {
         if (mutableRunning.value) return@withLock
+        val dueAt = phone.dueAt ?: return@withLock // annullato mentre l'allarme era in consegna
         arming?.cancelAndJoin()
+        phone.disarm()
+        if (isLate(dueAt)) {
+            finish(AlertTestReport(alarmMissed = true))
+            return@withLock
+        }
         val invalid = when {
-            phone.obstacle != null -> InvalidTest.NOT_ALLOWED
+            phone.obstacle() != null -> InvalidTest.NOT_ALLOWED
             phone.appVisible.value -> InvalidTest.APP_VISIBLE
             phone.screenOn -> InvalidTest.SCREEN_ON
             phone.serviceRunning -> InvalidTest.SERVICE_RUNNING
@@ -193,7 +219,6 @@ internal class AlertTest(
             return@withLock
         }
         phone.keepAwake(timing.maxMs + STOP_MS)
-        save(false) // un processo terminato o domande senza risposta valgono come test non superato
         mutableState.value = AlertTestState.Running
         mutableRunning.value = true
         val started = CompletableDeferred<Unit>()
@@ -202,7 +227,8 @@ internal class AlertTest(
             try {
                 if (phone.startService()) {
                     started.complete(Unit)
-                    mutableState.value = AlertTestState.Asking(play())
+                    val refused = play()
+                    if (refused == null) finish(AlertTestReport(openedTooSoon = true)) else mutableState.value = AlertTestState.Asking(refused)
                 } else {
                     finish(AlertTestReport(serviceRefused = true))
                 }
@@ -214,39 +240,43 @@ internal class AlertTest(
         started.await()
     }
 
-    /** Suona finché l'utente non apre l'app, entro i limiti di [timing]. Restituisce i canali che il telefono non ha accettato. */
-    private suspend fun play(): Set<DeliveryChannel> = coroutineScope {
+    /**
+     * Suona finché l'utente non apre l'app, al massimo per `maxMs`. Restituisce i canali che il telefono non ha accettato,
+     * o `null` se l'app è stata aperta prima di `minMs`.
+     */
+    private suspend fun play(): Set<DeliveryChannel>? {
         val accepted = ConcurrentHashMap.newKeySet<DeliveryChannel>()
         val broken = ConcurrentHashMap.newKeySet<DeliveryChannel>()
         val alert = sequence++
-        val updates = launch(start = CoroutineStart.UNDISPATCHED) {
+        val updates = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             delivery.updates.collect { update ->
                 CHANNELS.filter { keyOf(alert, it) == update.idempotencyKey && update.outcome.status != DeliveryStatus.ACCEPTED_BY_PLATFORM }
                     .forEach(broken::add)
             }
         }
         val sends = CHANNELS.map { channel ->
-            async { if (delivery.execute(intent(IntentKind.ALERT, alert, channel)).status == DeliveryStatus.ACCEPTED_BY_PLATFORM) accepted += channel }
+            // Nello scope del processo: una chiamata di sistema bloccata non si interrompe e non deve bloccare chi annulla.
+            scope.launch { if (delivery.execute(intent(IntentKind.ALERT, alert, channel)).status == DeliveryStatus.ACCEPTED_BY_PLATFORM) accepted += channel }
         }
         try {
-            withTimeoutOrNull(timing.maxMs) {
-                delay(timing.minMs)
-                phone.appVisible.first { it }
-            }
+            if (withTimeoutOrNull(timing.minMs) { phone.appVisible.first { it } } != null) return null
+            withTimeoutOrNull(timing.maxMs - timing.minMs) { phone.appVisible.first { it } }
         } finally {
             sends.forEach { it.cancel() } // una consegna ancora bloccata vale come rifiutata
             updates.cancel()
             withContext(NonCancellable) { stop() }
         }
-        CHANNELS - (accepted - broken)
+        return CHANNELS - (accepted - broken)
     }
 
-    /** I canali si fermano da soli l'uno dall'altro: uno bloccato non lascia acceso il resto. */
+    /**
+     * Ogni canale si ferma per conto suo. Chi attende rinuncia dopo [STOP_MS], ma lo stop resta in coda: un avvio lento si
+     * spegne appena finisce.
+     */
     private suspend fun stop() {
         val stop = sequence++
-        withTimeoutOrNull(STOP_MS) {
-            CHANNELS.forEach { channel -> launch { delivery.execute(intent(IntentKind.ALERT_STOP, stop, channel)) } }
-        }
+        val stops = CHANNELS.map { channel -> scope.launch { delivery.execute(intent(IntentKind.ALERT_STOP, stop, channel)) } }
+        withTimeoutOrNull(STOP_MS) { stops.joinAll() }
     }
 
     suspend fun answer(perceived: Set<DeliveryChannel>) = lock.withLock {

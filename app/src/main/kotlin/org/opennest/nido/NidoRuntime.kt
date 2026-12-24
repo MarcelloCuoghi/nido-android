@@ -174,6 +174,7 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
             status.blockers.map { RuntimeBlocker.EXACT_ALARM_PERMISSION_MISSING in it }.distinctUntilChanged().drop(1)
                 .collect { scheduler.rearm() }
         }
+        test.resume()
         platform.complete(status)
         deadlines.complete(scheduler)
         runtime.start(process.previous)
@@ -277,11 +278,27 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
 
     private inner class TestPhone : AlertTestPhone {
         override val appVisible: StateFlow<Boolean> get() = this@NidoRuntime.appVisible
-        override val obstacle: TestObstacle? get() = testObstacle(health.value, engine.value)
+        override val dueAt: Long? get() = testRecord.dueAt
         override val screenOn: Boolean get() = context.getSystemService(PowerManager::class.java).isInteractive
         override val serviceRunning: Boolean get() = MonitoringService.isRunning
-        override fun arm(delayMs: Long) = testAlarm.set(delayMs)
-        override fun disarm() = testAlarm.cancel()
+
+        /** Il volume non ha un ascoltatore: si rilegge. */
+        override suspend fun obstacle(): TestObstacle? {
+            val status = platform.await()
+            status.refresh()
+            return testObstacle(health.value.copy(blockers = status.blockers.value), engine.value)
+        }
+
+        override fun arm(delayMs: Long): Boolean {
+            testRecord.saveDueAt(SystemClock.elapsedRealtime() + delayMs)
+            return testAlarm.set(delayMs).also { if (!it) testRecord.saveDueAt(null) }
+        }
+
+        override fun disarm() {
+            testAlarm.cancel()
+            testRecord.saveDueAt(null)
+        }
+
         override fun keepAwake(ms: Long) = testLock.hold(ms)
 
         override suspend fun startService(): Boolean {
