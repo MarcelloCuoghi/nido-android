@@ -18,11 +18,14 @@ import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
 import org.opennest.core.api.DeviceProfile
 import org.opennest.core.api.LinkCause
+import org.opennest.core.api.PhysicalSignal
 import org.opennest.core.api.StateOnConnect
 import org.opennest.core.api.UpdateMode
+import org.opennest.core.safety.ProfilePolicy
 import org.opennest.nido.runtime.coordinator.ConnectFailedException
 import org.opennest.nido.runtime.coordinator.LinkConnection
 import org.opennest.nido.runtime.coordinator.RuntimeDiagnostic
+import org.opennest.testfixtures.Synthetic
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BleTransportTest {
@@ -31,9 +34,16 @@ class BleTransportTest {
 
     private val diagnostics = mutableListOf<RuntimeDiagnostic>()
 
+    private val beat = profile(UpdateMode.HEARTBEAT, null)
+    private val policy = BleTransportPolicy(5_000, 30_000, 2, 60_000, 900_000, mapOf(beat.profileId to 20_000))
+    private val safety = Synthetic.safetyPolicy.copy(
+        coTravelMinMs = 60_000,
+        byProfile = mapOf(beat.profileId to ProfilePolicy(mapOf(PhysicalSignal.SEAT_OCCUPANCY to 15_000), 3_000, 5_000, 2_000)),
+    )
+
     private fun TestScope.transport(profile: DeviceProfile? = null) =
         BleTransport(
-            backgroundScope, driver, BleTransportPolicy(5_000, 30_000, 2, 60_000, 900_000), { profile },
+            backgroundScope, driver, policy, safety, { profile },
             sessions, { testScheduler.currentTime + suspendedMs }, { wakeUps += it }, diagnostics::add,
         )
 
@@ -53,6 +63,16 @@ class BleTransportTest {
         client.found()
         runCurrent()
         client.started.clear()
+        return connection to client
+    }
+
+    /** Come [watched], con le notifiche attive. */
+    private suspend fun TestScope.beating(transport: BleTransport, device: DeviceId = id): Pair<LinkConnection, ManualClient> {
+        val (connection, client) = watched(transport, device)
+        backgroundScope.launch { connection.link.notifications(REF).collect {} }
+        runCurrent()
+        client.events.onSubscription(REF, STATUS_OK)
+        runCurrent()
         return connection to client
     }
 
@@ -145,7 +165,7 @@ class BleTransportTest {
     }
 
     private fun profile(mode: UpdateMode, probe: CharacteristicRef?): DeviceProfile {
-        val variant = SimulatorVariant("test", mode, StateOnConnect.READ_AVAILABLE, if (mode == UpdateMode.HEARTBEAT) 1_000 else null)
+        val variant = SimulatorVariant("test-$mode", mode, StateOnConnect.READ_AVAILABLE, if (mode == UpdateMode.HEARTBEAT) 1_000 else null)
         return SimulatorProfiles.pad(variant).let {
             it.copy(transportRequirements = it.transportRequirements.copy(livenessProbe = probe))
         }
@@ -176,7 +196,7 @@ class BleTransportTest {
         assertTrue(RuntimeDiagnostic.LivenessUnverified(null) in diagnostics)
 
         val broken = BleTransport(
-            backgroundScope, driver, BleTransportPolicy(5_000, 30_000, 2, 60_000, 900_000), { error("profilo") },
+            backgroundScope, driver, policy, safety, { error("profilo") },
             sessions, { testScheduler.currentTime }, {},
         )
         assertTrue(runCatching { broken.connect(id) }.exceptionOrNull() is IllegalStateException)
@@ -188,6 +208,178 @@ class BleTransportTest {
         val profile = profile(UpdateMode.ON_CHANGE, null)
         assertEquals(emptyList<String>(), probesOf(profile))
         assertTrue(RuntimeDiagnostic.LivenessUnverified(profile.profileId) in diagnostics)
+    }
+
+    @Test
+    fun `AND-T49 a silent heartbeat link is closed after the limit`() = runTest {
+        val (connection, client) = beating(transport(beat))
+        repeat(3) {
+            advanceTimeBy(19_000)
+            client.events.onNotification(OTHER_REF, byteArrayOf(1)) // tace solo il primario, o si perde qualche notifica
+        }
+        launch { connection.link.read(REF) }
+        advanceTimeBy(1_000)
+        client.events.onRead(REF, byteArrayOf(1), STATUS_OK)
+        advanceTimeBy(19_999)
+        assertFalse(connection.lost.isCompleted)
+        advanceTimeBy(2)
+        assertEquals(LinkCause.TIMEOUT, connection.lost.await())
+        assertEquals(1, client.closed)
+        assertTrue(RuntimeDiagnostic.HeartbeatSilent(20_000) in diagnostics)
+    }
+
+    @Test
+    fun `AND-026 a failed answer is not traffic and each link counts from its start`() = runTest {
+        val transport = transport(beat)
+        val (connection, client) = beating(transport)
+        launch { connection.link.read(REF) }
+        advanceTimeBy(4_000)
+        client.events.onRead(REF, ByteArray(0), 0x85)
+        advanceTimeBy(16_001)
+        assertTrue(connection.lost.isCompleted)
+        assertEquals(LinkCause.TIMEOUT, connection.lost.await())
+        val (again, _) = beating(transport)
+        advanceTimeBy(19_999)
+        assertFalse("non dall'ultimo dato di prima", again.lost.isCompleted)
+        again.close()
+    }
+
+    @Test
+    fun `AND-T49 with the screen off the alarm follows the data and an expired silence closes at the wake up`() = runTest {
+        sessions.value = setOf(id)
+        val transport = transport(beat)
+        val (connection, client) = beating(transport)
+        assertEquals("la sottoscrizione anticipa l'allarme", listOf(900_000L, 20_000L), wakeUps.filterNotNull())
+        wakeUps.clear()
+        advanceTimeBy(500)
+        client.events.onNotification(REF, byteArrayOf(1))
+        assertTrue("spostamento troppo piccolo", wakeUps.isEmpty())
+        advanceTimeBy(5_000)
+        client.events.onNotification(REF, byteArrayOf(1))
+        assertEquals(listOf(20_000L), wakeUps.filterNotNull())
+        advanceTimeBy(500)
+        client.events.onNotification(REF, byteArrayOf(1))
+
+        suspendedMs = 19_500 // l'allarme scatta mezzo secondo prima della scadenza vera
+        transport.onWake()
+        runCurrent()
+        assertFalse(connection.lost.isCompleted)
+        assertEquals(500L, wakeUps.last())
+        suspendedMs = 120_000
+        runCurrent()
+        assertFalse("i timer sono fermi", connection.lost.isCompleted)
+        transport.onWake()
+        runCurrent()
+        assertEquals(LinkCause.TIMEOUT, connection.lost.await())
+        assertTrue(RuntimeDiagnostic.HeartbeatSilent(120_000) in diagnostics)
+        assertEquals(null, wakeUps.last())
+        assertFalse(0L in wakeUps)
+    }
+
+    @Test
+    fun `AND-026 without a subscription a read tells a quiet peripheral from a dead one`() = runTest {
+        sessions.value = setOf(id)
+        val transport = transport(beat)
+        val (connection, client) = watched(transport)
+        assertEquals("cadenza della prova di vitalità", 900_000L, wakeUps.last())
+        launch { connection.link.read(OTHER_REF) }
+        runCurrent()
+        client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+        repeat(3) {
+            client.started.clear()
+            advanceTimeBy(20_001)
+            assertEquals(listOf("read b"), client.started)
+            client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+            runCurrent()
+            assertFalse(connection.lost.isCompleted)
+        }
+        suspendedMs = 900_000
+        transport.onWake()
+        runCurrent()
+        advanceTimeBy(5_001)
+        assertTrue("nessuna risposta", connection.lost.isCompleted)
+        assertTrue(diagnostics.any { it is RuntimeDiagnostic.HeartbeatSilent && it.silentMs > 900_000 })
+        assertEquals(LinkCause.TIMEOUT, connection.lost.await())
+    }
+
+    /** Dopo la fine della sottoscrizione decide la prova: un errore non dimostra nulla, dati arrivati intanto sì. */
+    @Test
+    fun `AND-T49 after the subscription has ended a failed read closes the link`() = runTest {
+        for (dataMeanwhile in listOf(true, false)) {
+            val (connection, client) = watched(transport(beat))
+            val collecting = backgroundScope.launch { connection.link.notifications(REF).collect {} }
+            runCurrent()
+            client.events.onSubscription(REF, STATUS_OK)
+            launch { connection.link.read(OTHER_REF) }
+            runCurrent()
+            client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+            collecting.cancel()
+            runCurrent()
+            client.events.onSubscription(REF, STATUS_OK)
+            runCurrent()
+            client.started.clear()
+            advanceTimeBy(20_001)
+            assertEquals(listOf("read b"), client.started)
+            if (dataMeanwhile) client.events.onNotification(REF, byteArrayOf(1))
+            client.events.onRead(OTHER_REF, ByteArray(0), 0x85)
+            runCurrent()
+            assertEquals(!dataMeanwhile, connection.lost.isCompleted)
+            connection.close()
+        }
+    }
+
+    /** La sottoscrizione è stata rifiutata o è finita: senza una lettura riuscita vale il silenzio. */
+    @Test
+    fun `AND-026 a link without data and without a known read is closed`() = runTest {
+        val (connection, _) = watched(transport(beat))
+        advanceTimeBy(20_001)
+        assertTrue(connection.lost.isCompleted)
+    }
+
+    @Test
+    fun `AND-026 while subscribed a silence closes without a read`() = runTest {
+        val (connection, client) = beating(transport(beat))
+        launch { connection.link.read(OTHER_REF) }
+        runCurrent()
+        client.events.onRead(OTHER_REF, byteArrayOf(1), STATUS_OK)
+        client.started.clear()
+        advanceTimeBy(20_001)
+        assertTrue(connection.lost.isCompleted)
+        assertTrue(client.started.none { it.startsWith("read") })
+    }
+
+    @Test
+    fun `AND-026 the alarm moves back for a device that expires sooner`() = runTest {
+        val other = DeviceId("other")
+        sessions.value = setOf(id, other)
+        val profiles = mapOf(id to profile(UpdateMode.ON_CHANGE, REF), other to beat)
+        val transport = BleTransport(
+            backgroundScope, driver, policy, safety, profiles::get, sessions, { testScheduler.currentTime }, { wakeUps += it },
+        )
+        val (first, _) = watched(transport)
+        val (second, _) = beating(transport, other)
+        assertEquals(listOf(900_000L, 20_000L), wakeUps.filterNotNull())
+        second.close()
+        assertEquals(900_000L, wakeUps.last())
+        first.close()
+    }
+
+    @Test
+    fun `AND-026 an invalid limit does not connect`() = runTest {
+        fun limit(silence: Long?, coTravelMs: Long = 60_000) = runCatching {
+            heartbeatSilenceOf(
+                beat, policy.copy(heartbeatSilenceMs = silence?.let { mapOf(beat.profileId to it) }.orEmpty()), safety.copy(coTravelMinMs = coTravelMs),
+            )
+        }.getOrNull()
+        assertTrue(runCatching { heartbeatSilenceOf(beat, policy.copy(operationTimeoutMs = 20_001), safety) }.isFailure)
+        assertEquals(15_000L, limit(15_000))
+        assertEquals(20_000L, limit(20_000))
+        for (invalid in listOf(limit(14_999), limit(20_001), limit(null), limit(18_000, coTravelMs = 18_000))) assertEquals(null, invalid)
+        assertEquals(null, heartbeatSilenceOf(profile(UpdateMode.ON_CHANGE, REF), policy, safety))
+
+        val broken = BleTransport(backgroundScope, driver, policy.copy(heartbeatSilenceMs = emptyMap()), safety, { beat }, sessions, { 0 }, {})
+        assertTrue(runCatching { broken.connect(id) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(driver.clients.isEmpty())
     }
 
     @Test

@@ -11,7 +11,9 @@ import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
 import org.opennest.core.api.DeviceProfile
 import org.opennest.core.api.LinkCause
+import org.opennest.core.api.ProfileId
 import org.opennest.core.api.UpdateMode
+import org.opennest.core.safety.SafetyPolicy
 import org.opennest.nido.runtime.coordinator.ConnectFailedException
 import org.opennest.nido.runtime.coordinator.DeviceTransport
 import org.opennest.nido.runtime.coordinator.LinkConnection
@@ -32,11 +34,28 @@ data class BleTransportPolicy(
      * allarme non esatto può arrivare molto dopo, anche senza Doze.
      */
     val linkLivenessIdleMs: Long,
+    /** Silenzio che chiude il collegamento (AND-026), per ogni profilo con un segnale primario `HEARTBEAT`. */
+    val heartbeatSilenceMs: Map<ProfileId, Long> = emptyMap(),
 ) {
     init {
         require(operationTimeoutMs > 0 && directTimeoutMs > 0 && directAttempts >= 0 && linkLivenessMs > 0)
         require(linkLivenessIdleMs >= linkLivenessMs)
     }
+}
+
+/**
+ * Limiti di AND-026. Più breve dell'età massima chiuderebbe per qualche notifica persa; più lungo toglierebbe la grazia a una
+ * riconnessione rapida, o farebbe sembrare connesso per tutto un viaggio un collegamento già morto.
+ */
+internal fun heartbeatSilenceOf(profile: DeviceProfile, policy: BleTransportPolicy, safety: SafetyPolicy): Long? {
+    if (profile.capabilities[profile.primarySignal]?.semantics?.updateMode != UpdateMode.HEARTBEAT) return null
+    val limits = requireNotNull(safety.byProfile[profile.profileId]) { "policy mancante" }
+    val maxAge = requireNotNull(limits.maxObservationAgeMs[profile.primarySignal]) { "età massima mancante" }
+    val silence = requireNotNull(policy.heartbeatSilenceMs[profile.profileId]) { "heartbeatSilenceMs mancante" }
+    require(silence in maxAge..maxAge + limits.syncTimeoutMs && silence < safety.coTravelMinMs) { "heartbeatSilenceMs fuori dai limiti" }
+    // Altrimenti una prima operazione lenta sembrerebbe un silenzio, a ogni connessione.
+    require(policy.operationTimeoutMs <= silence) { "operationTimeoutMs oltre heartbeatSilenceMs" }
+    return silence
 }
 
 /** Allarme di sistema che sveglia il telefono: quando scatta, chi lo riceve chiama [BleTransport.onWake]. Non lancia. */
@@ -54,6 +73,8 @@ class BleTransport(
     private val scope: CoroutineScope,
     private val driver: GattDriver,
     private val policy: BleTransportPolicy,
+    /** Quella dell'engine. */
+    private val safety: SafetyPolicy,
     private val profileOf: (DeviceId) -> DeviceProfile?,
     /** Dispositivi con una sessione aperta: solo per loro si sveglia il telefono. */
     inSession: Flow<Set<DeviceId>>,
@@ -62,10 +83,13 @@ class BleTransport(
     private val wakeUp: LivenessWakeUp,
     private val diagnostics: RuntimeDiagnostics = RuntimeDiagnostics.NONE,
 ) : DeviceTransport {
+    /** [wakeAt]: quando serve il telefono sveglio per questo collegamento. */
+    private class Watched(val session: GattSession, val wakeAt: () -> Long?)
+
     private val directFailures = ConcurrentHashMap<DeviceId, Int>()
 
     // Protetti da questo oggetto.
-    private val watched = mutableMapOf<DeviceId, GattSession>()
+    private val watched = mutableMapOf<DeviceId, Watched>()
     private var sessions = emptySet<DeviceId>()
     private var armedFor: Long? = null
 
@@ -79,17 +103,25 @@ class BleTransport(
     }
 
     /**
-     * Il telefono si è svegliato, per qualunque causa: le prove scadute partono subito (AND-025). Chi chiama tiene sveglia
+     * Il telefono si è svegliato, per qualunque causa: le prove scadute partono subito (AND-025) e un silenzio scaduto chiude il
+     * collegamento (AND-026). Chi chiama tiene sveglia
      * la CPU per il tempo di una prova; se fallisce, il resto spetta alle scadenze dell'engine. L'allarme successivo lo
      * imposta la prova: quando scatta quello corrente, la prova è sempre scaduta.
      */
-    fun onWake() = synchronized(this) { watched.values.toList() }.forEach { it.wake() }
+    fun onWake() {
+        synchronized(this) { watched.values.toList() }.forEach { it.session.wake() }
+        // L'allarme può essere scattato un po' prima della scadenza (vedi [REARM_STEPS]).
+        synchronized(this) { if ((nextWake() ?: 0) > now()) rearm() }
+    }
 
-    /** Un solo allarme, per la prova più vicina. Ogni prova lo sposta avanti: a telefono sveglio non scatta. */
+    private fun nextWake(): Long? = watched.filterKeys { it in sessions }.values.mapNotNull { it.wakeAt() }.minOrNull()
+
+    /** Un solo allarme, per la scadenza più vicina. Prove e dati lo spostano avanti: finché arrivano non scatta. */
     @Synchronized
-    private fun rearm() {
-        val next = watched.filterKeys { it in sessions }.values.mapNotNull { it.probedAt }.minOrNull()?.plus(policy.linkLivenessIdleMs)
-        if (next == armedFor) return
+    private fun rearm(minStepMs: Long = 0) {
+        val next = nextWake()
+        val armed = armedFor
+        if (next == armed || next != null && armed != null && next - armed in 0 until minStepMs) return
         armedFor = next
         wakeUp.set(next?.let { (it - now()).coerceAtLeast(0) })
     }
@@ -99,10 +131,24 @@ class BleTransport(
             rearm()
             report(RuntimeDiagnostic.LivenessProbed(latenessMs))
         }
-        synchronized(this) { watched[deviceId] = session }
+        follow(deviceId, Watched(session) { session.probedAt?.plus(policy.linkLivenessIdleMs) })
+    }
+
+    private fun watchSilence(deviceId: DeviceId, session: GattSession, silenceMs: Long) {
+        session.watchSilence(silenceMs, now, onTraffic = { rearm(minStepMs = silenceMs / REARM_STEPS) }) { silentMs ->
+            report(RuntimeDiagnostic.HeartbeatSilent(silentMs))
+        }
+        follow(deviceId, Watched(session) {
+            // Senza sottoscrizioni serve solo una prova, con la cadenza di AND-025.
+            session.heardAt?.plus(if (session.isListening) silenceMs else maxOf(silenceMs, policy.linkLivenessIdleMs))
+        })
+    }
+
+    private fun follow(deviceId: DeviceId, link: Watched) {
+        synchronized(this) { watched[deviceId] = link }
         rearm()
-        session.lost.invokeOnCompletion {
-            synchronized(this) { watched.remove(deviceId, session) }
+        link.session.lost.invokeOnCompletion {
+            synchronized(this) { watched.remove(deviceId, link) }
             rearm()
         }
     }
@@ -114,7 +160,9 @@ class BleTransport(
 
     override suspend fun connect(deviceId: DeviceId): LinkConnection {
         val direct = (directFailures[deviceId] ?: 0) < policy.directAttempts
-        val profile = profileOf(deviceId) // prima di aprire: se lancia non resta nulla di aperto
+        // Prima di aprire: se lanciano non resta nulla di aperto. Con una configurazione non valida non ci si collega.
+        val profile = profileOf(deviceId)
+        val silenceMs = profile?.let { heartbeatSilenceOf(it, policy, safety) }
         val session = GattSession(scope, policy.operationTimeoutMs, diagnostics)
         try {
             session.opened(driver.open(deviceId, autoConnect = !direct, session))
@@ -132,14 +180,20 @@ class BleTransport(
         }
         directFailures.remove(deviceId)
         livenessProbeOf(profile)?.let { watch(deviceId, session, it) }
+        silenceMs?.let { watchSilence(deviceId, session, it) }
         return session
     }
 
-    /** Solo per `ON_CHANGE`: gli altri modi di aggiornamento provano già da soli che la periferica risponde (RFC-005 §7.4). */
+    /** Solo per `ON_CHANGE`: per `HEARTBEAT` vale il silenzio, per `READ_ON_DEMAND` la lettura periodica (RFC-005 §7.4). */
     private fun livenessProbeOf(profile: DeviceProfile?): CharacteristicRef? {
         if (profile != null && profile.capabilities[profile.primarySignal]?.semantics?.updateMode != UpdateMode.ON_CHANGE) return null
         val probe = profile?.transportRequirements?.livenessProbe
         if (probe == null) report(RuntimeDiagnostic.LivenessUnverified(profile?.profileId))
         return probe
+    }
+
+    private companion object {
+        /** L'allarme del silenzio si sposta a passi di un decimo del limite, non a ogni notifica. */
+        const val REARM_STEPS = 10
     }
 }

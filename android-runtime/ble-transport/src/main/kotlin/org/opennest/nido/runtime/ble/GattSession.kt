@@ -57,6 +57,12 @@ internal class GattSession(
     private var servicesStale = false
     private val subscriptions = mutableMapOf<CharacteristicRef, Channel<ByteArray>>()
 
+    /** Quelle confermate dalla periferica. */
+    private val listening = mutableSetOf<CharacteristicRef>()
+
+    /** Ultima lettura riuscita: la periferica sa rispondere a questa. */
+    private var lastRead: CharacteristicRef? = null
+
     /** Fallisce con [ConnectFailedException] se il tentativo finisce prima. */
     val connected = CompletableDeferred<Unit>()
 
@@ -128,9 +134,16 @@ internal class GattSession(
             val result = enqueue { run<Unit>(Kind.SUBSCRIBE, key) { it.setNotifications(key, true) } }
             // A collegamento caduto si consegnano comunque le notifiche già arrivate.
             if (result is GattResult.Failed && result.reason != GattFailure.LINK_LOST && !lost.isCompleted) throw GattSubscriptionException(result.reason)
+            if (result is GattResult.Ok) {
+                synchronized(lock) { listening += key }
+                onTraffic() // da qui la scadenza è quella del silenzio
+            }
             for (value in values) emit(value)
         } finally {
-            val active = synchronized(lock) { subscriptions.remove(key, values) }
+            val active = synchronized(lock) {
+                listening -= key
+                subscriptions.remove(key, values)
+            }
             if (active) unsubscribe(key)
         }
     }
@@ -180,7 +193,59 @@ internal class GattSession(
         lost.invokeOnCompletion { job.cancel() }
     }
 
-    /** Il processo è sveglio: una prova scaduta parte subito. */
+    /** Una sottoscrizione è attiva: la periferica ha modo di mandare dati. */
+    val isListening: Boolean get() = synchronized(lock) { listening.isNotEmpty() }
+
+    /** Ultimo traffico ricevuto, o inizio della sorveglianza; `null` se il silenzio non si sorveglia. */
+    @Volatile
+    var heardAt: Long? = null
+        private set
+
+    @Volatile
+    private var onTraffic: () -> Unit = {}
+
+    /** Prova del silenzio in corso. */
+    @Volatile
+    private var unanswered = false
+
+    /**
+     * Chiude con `TIMEOUT` se per [limitMs] non arriva nulla: né notifiche, di qualunque caratteristica, né risposte riuscite
+     * (AND-026). Senza sottoscrizioni attive, per esempio con un firmware non supportato, la periferica non ha modo di
+     * mandare dati: prima di chiudere si ripete l'ultima lettura riuscita. [now] e [wake] come in [watch].
+     */
+    fun watchSilence(limitMs: Long, now: () -> Long, onTraffic: () -> Unit, onSilence: (silentMs: Long) -> Unit) {
+        heardAt = now()
+        this.onTraffic = {
+            heardAt = now()
+            onTraffic()
+        }
+        val job = scope.launch {
+            while (true) {
+                val silent = now() - checkNotNull(heardAt)
+                if (silent < limitMs) {
+                    withTimeoutOrNull(limitMs - silent) { wakes.receive() }
+                    continue
+                }
+                val probe = synchronized(lock) { lastRead.takeIf { listening.isEmpty() } }
+                if (probe != null) {
+                    unanswered = true
+                    val alive = read(probe) is GattResult.Ok
+                    unanswered = false
+                    // Durante una prova fallita possono essere arrivati dei dati.
+                    if (alive || now() - checkNotNull(heardAt) < limitMs) continue
+                }
+                break
+            }
+            onSilence(now() - checkNotNull(heardAt))
+            end(LinkCause.TIMEOUT)
+        }
+        lost.invokeOnCompletion {
+            job.cancel()
+            if (unanswered) onSilence(now() - checkNotNull(heardAt)) // ha chiuso il limite dell'operazione
+        }
+    }
+
+    /** Il processo è sveglio: una prova scaduta parte subito, un silenzio scaduto chiude subito. */
     fun wake() {
         wakes.trySend(Unit)
     }
@@ -263,6 +328,10 @@ internal class GattSession(
         val operation = synchronized(lock) {
             pending?.takeIf { it.kind == kind && it.ref == ref }?.also { pending = null }
         }
+        if (operation != null && status == STATUS_OK) {
+            if (kind == Kind.READ) synchronized(lock) { lastRead = ref }
+            onTraffic()
+        }
         operation?.done?.complete(
             if (status == STATUS_OK) GattResult.Ok(value) else GattResult.Failed(gattFailureOf(status), status),
         )
@@ -283,6 +352,7 @@ internal class GattSession(
     override fun onSubscription(ref: CharacteristicRef, status: Int) = complete(Kind.SUBSCRIBE, ref, status, Unit)
 
     override fun onNotification(ref: CharacteristicRef, value: ByteArray) {
+        onTraffic()
         synchronized(lock) { subscriptions[ref] }?.trySend(value)
         wake()
     }
