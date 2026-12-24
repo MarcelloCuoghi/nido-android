@@ -12,6 +12,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.opennest.core.api.DeviceId
+import org.opennest.core.api.LinkCause
+import org.opennest.nido.runtime.coordinator.ConnectFailedException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BleTransportTest {
@@ -25,7 +27,8 @@ class BleTransportTest {
     fun `AND-019 after the direct attempts the request stays open without a limit`() = runTest {
         val transport = transport()
         repeat(2) {
-            assertTrue(runCatching { transport.connect(id) }.exceptionOrNull() is GattConnectException)
+            val failure = runCatching { transport.connect(id) }.exceptionOrNull()
+            assertEquals(LinkCause.TIMEOUT, (failure as ConnectFailedException).linkCause)
         }
         assertEquals(60_000L, testScheduler.currentTime)
         val waiting = async { transport.connect(id) }
@@ -54,12 +57,25 @@ class BleTransportTest {
     fun `a failed attempt and a late callback leave nothing open`() = runTest {
         val transport = transport()
         driver.onOpen = { it.events.onConnection(false, 0x85) } // prima ancora che `open` ritorni
-        assertTrue(runCatching { transport.connect(id) }.exceptionOrNull() is GattConnectException)
+        assertTrue(runCatching { transport.connect(id) }.exceptionOrNull() is ConnectFailedException)
         assertEquals(1, driver.clients.single().closed)
         driver.clients.single().events.onConnection(true, STATUS_OK)
+        assertEquals(1, driver.clients.single().closed)
 
         driver.onOpen = { it.events.onConnection(true, STATUS_OK) }
-        assertFalse(transport.connect(id).also { it.close() }.lost.isActive)
+        val connection = transport.connect(id)
+        assertFalse(connection.lost.isCompleted)
+        connection.close()
+        assertEquals(1, driver.clients.last().closed)
+    }
+
+    @Test
+    fun `an attempt that cannot start counts as failed`() = runTest {
+        val transport = transport()
+        driver.onOpen = { error("radio") }
+        repeat(2) { assertTrue(runCatching { transport.connect(id) }.exceptionOrNull() is IllegalStateException) }
+        runCatching { transport.connect(id) }
+        assertEquals(listOf(false, false, true), driver.clients.map { it.autoConnect })
     }
 
     @Test

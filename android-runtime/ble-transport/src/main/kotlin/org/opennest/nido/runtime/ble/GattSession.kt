@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -19,11 +20,11 @@ import org.opennest.core.api.GattResult
 import org.opennest.core.api.GattServiceInfo
 import org.opennest.core.api.LinkCause
 import org.opennest.core.api.WriteMode
+import org.opennest.nido.runtime.coordinator.ConnectFailedException
 import org.opennest.nido.runtime.coordinator.LinkConnection
+import org.opennest.nido.runtime.coordinator.RuntimeDiagnostic
+import org.opennest.nido.runtime.coordinator.RuntimeDiagnostics
 import java.util.concurrent.atomic.AtomicBoolean
-
-/** Il tentativo è finito prima di arrivare a una connessione. */
-class GattConnectException(status: Int?) : Exception("connessione non riuscita, stato $status")
 
 /** Notifiche non attivate: il flusso non deve finire come se il collegamento fosse caduto. */
 class GattSubscriptionException(reason: GattFailure) : Exception("notifiche non attivate: $reason")
@@ -48,7 +49,7 @@ internal class GattSession(
     /** Vive più a lungo della sessione. */
     private val scope: CoroutineScope,
     private val operationTimeoutMs: Long,
-    private val onEnded: (cause: LinkCause, status: Int?) -> Unit,
+    private val diagnostics: RuntimeDiagnostics,
 ) : GattLink, LinkConnection, GattEvents {
     private enum class Kind { DISCOVER, READ, WRITE, SUBSCRIBE, RSSI }
 
@@ -67,7 +68,7 @@ internal class GattSession(
     private var servicesStale = false
     private val subscriptions = mutableMapOf<CharacteristicRef, Channel<ByteArray>>()
 
-    /** Fallisce con [GattConnectException] se il tentativo finisce prima. */
+    /** Fallisce con [ConnectFailedException] se il tentativo finisce prima. */
     val connected = CompletableDeferred<Unit>()
 
     override val link: GattLink get() = this
@@ -82,38 +83,40 @@ internal class GattSession(
         if (alreadyEnded) client.close()
     }
 
-    override fun close() = end(LinkCause.REQUESTED, null)
+    override fun close() = end(LinkCause.REQUESTED)
 
-    private fun end(cause: LinkCause, status: Int?) {
+    fun end(cause: LinkCause, status: Int? = null) {
+        val client: GattClient?
         val operation: Operation?
         val queues: List<Channel<ByteArray>>
         synchronized(lock) {
             if (ended) return
             ended = true
+            client = this.client // se manca ancora, chiude [opened]
             operation = pending
             pending = null
             queues = subscriptions.values.toList()
             subscriptions.clear()
         }
+        lost.complete(cause)
         operation?.done?.complete(LINK_LOST)
         queues.forEach { it.close() }
-        connected.completeExceptionally(GattConnectException(status))
-        lost.complete(cause)
-        synchronized(lock) { client }?.close()
-        onEnded(cause, status)
+        connected.completeExceptionally(ConnectFailedException(cause))
+        client?.close()
+        diagnostics.report(RuntimeDiagnostic.LinkEnded(cause, status))
     }
 
     // --- GattLink ---
 
     /** Elenco vuoto a collegamento caduto, anche perché la scoperta non è riuscita. */
-    override suspend fun services(): List<GattServiceInfo> = enqueue { discovered() }.valueOrNull().orEmpty()
+    override suspend fun services(): List<GattServiceInfo> = enqueue(needsServices = false) { discovered() }.valueOrNull().orEmpty()
 
     override suspend fun read(ref: CharacteristicRef): GattResult<ByteArray> =
-        enqueue { withServices { run(Kind.READ, ref) { it.read(ref) } } }
+        enqueue { run(Kind.READ, ref) { it.read(ref) } }
 
     override suspend fun write(ref: CharacteristicRef, value: ByteArray, mode: WriteMode): GattResult<Unit> {
         val copy = value.copyOf()
-        return enqueue { withServices { run(Kind.WRITE, ref) { it.write(ref, copy, mode) } } }
+        return enqueue { run(Kind.WRITE, ref) { it.write(ref, copy, mode) } }
     }
 
     /** Una sola raccolta per caratteristica alla volta. */
@@ -126,7 +129,8 @@ internal class GattSession(
             subscriptions[ref] = values
         }
         try {
-            val result = enqueue { withServices { run<Unit>(Kind.SUBSCRIBE, ref) { it.setNotifications(ref, true) } } }
+            val result = enqueue { run<Unit>(Kind.SUBSCRIBE, ref) { it.setNotifications(ref, true) } }
+            // A collegamento caduto si consegnano comunque le notifiche già arrivate.
             if (result is GattResult.Failed && !lost.isCompleted) throw GattSubscriptionException(result.reason)
             for (value in values) emit(value)
         } finally {
@@ -149,13 +153,17 @@ internal class GattSession(
     /** Una prova ogni [intervalMs] finché il collegamento è aperto; se fallisce lo chiude con `TIMEOUT` (AND-017). */
     fun watch(probe: LivenessProbe, intervalMs: Long) {
         val job = scope.launch {
+            delay(intervalMs)
             while (true) {
-                delay(intervalMs)
-                val result = when (probe) {
-                    LivenessProbe.Rssi -> enqueue { run<Unit>(Kind.RSSI, null) { it.readRssi() } }
-                    is LivenessProbe.Read -> read(probe.ref)
+                // L'intervallo si conta dall'inizio della prova: attesa in coda e risposta non lo allungano.
+                coroutineScope {
+                    launch { delay(intervalMs) }
+                    val result = when (probe) {
+                        LivenessProbe.Rssi -> enqueue(needsServices = false) { run<Unit>(Kind.RSSI, null) { it.readRssi() } }
+                        is LivenessProbe.Read -> read(probe.ref)
+                    }
+                    if (result is GattResult.Failed) end(LinkCause.TIMEOUT, result.platformStatus)
                 }
-                if (result is GattResult.Failed) end(LinkCause.TIMEOUT, result.platformStatus)
             }
         }
         lost.invokeOnCompletion { job.cancel() }
@@ -163,11 +171,17 @@ internal class GattSession(
 
     // --- Coda ---
 
-    /** L'operazione vive in [scope]: chi rinuncia mentre aspetta il turno non la fa partire, dopo non la interrompe. */
-    private suspend fun <T : Any> enqueue(block: suspend () -> GattResult<T>): GattResult<T> {
+    /** L'operazione vive in [scope]: chi rinuncia prima che parta la annulla, dopo non la interrompe. */
+    private suspend fun <T : Any> enqueue(
+        needsServices: Boolean = true,
+        block: suspend () -> GattResult<T>,
+    ): GattResult<T> {
         val wanted = AtomicBoolean(true)
         val operation = scope.async(start = CoroutineStart.UNDISPATCHED) {
-            queue.withLock { if (wanted.get()) block() else LINK_LOST }
+            queue.withLock {
+                val missing = if (needsServices && wanted.get()) discovered() as? GattResult.Failed else null
+                missing ?: if (wanted.get()) block() else LINK_LOST
+            }
         }
         try {
             return operation.await()
@@ -175,12 +189,6 @@ internal class GattSession(
             wanted.set(false)
         }
     }
-
-    private suspend fun <T : Any> withServices(block: suspend () -> GattResult<T>): GattResult<T> =
-        when (val found = discovered()) {
-            is GattResult.Ok -> block()
-            is GattResult.Failed -> found
-        }
 
     /** Alla prima operazione, quindi dopo che l'engine ha accettato `CONNECTED` (RFC-005 §7.2). */
     private suspend fun discovered(): GattResult<List<GattServiceInfo>> {
@@ -215,11 +223,16 @@ internal class GattSession(
             start(client)
         } catch (_: SecurityException) {
             GattFailure.NOT_PERMITTED
+        } catch (e: Exception) {
+            // Per esempio lo stack Bluetooth caduto. Non deve arrivare a [scope], che è quello di tutto il runtime.
+            diagnostics.report(RuntimeDiagnostic.GattOperationFailed(e::class.simpleName ?: "Exception"))
+            end(LinkCause.TIMEOUT)
+            GattFailure.OTHER
         }
         if (refused != null) return if (release(operation)) GattResult.Failed(refused, null) else LINK_LOST
         val result = withTimeoutOrNull(operationTimeoutMs) { operation.done.await() }
         if (result == null) {
-            end(LinkCause.TIMEOUT, null)
+            end(LinkCause.TIMEOUT)
             return GattResult.Failed(GattFailure.TIMEOUT, null)
         }
         @Suppress("UNCHECKED_CAST") // ogni callback completa solo operazioni del proprio tipo
@@ -265,7 +278,7 @@ internal class GattSession(
             servicesStale = true
             services != null
         }
-        if (inUse) end(LinkCause.REQUESTED, null)
+        if (inUse) end(LinkCause.REQUESTED)
     }
 
     private companion object {

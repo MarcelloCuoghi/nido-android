@@ -73,7 +73,11 @@ internal class DeviceConnection(
             }
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive() // l'annullamento di chi chiama resta `REQUESTED`
-            cause = if (e is SecurityException) LinkCause.PERMISSION_DENIED else LinkCause.UNKNOWN
+            cause = when (e) {
+                is SecurityException -> LinkCause.PERMISSION_DENIED
+                is ConnectFailedException -> e.linkCause
+                else -> LinkCause.UNKNOWN
+            }
             diagnostics.report(RuntimeDiagnostic.ConnectFailed(typeName(e)))
         } finally {
             submit(LinkState.DISCONNECTED, cause, id)

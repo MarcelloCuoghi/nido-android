@@ -53,10 +53,13 @@ interface PlatformStatus {
 interface DeviceTransport {
     /**
      * Sospende finché il dispositivo non è connesso; può attendere senza limite. Se chi chiama annulla, non lascia
-     * connessioni aperte. Lancia se il tentativo fallisce.
+     * connessioni aperte. Lancia se il tentativo fallisce, con [ConnectFailedException] se la causa è nota.
      */
     suspend fun connect(deviceId: DeviceId): LinkConnection
 }
+
+/** Il tentativo è finito prima di arrivare a una connessione. */
+class ConnectFailedException(val linkCause: LinkCause) : Exception("connessione non riuscita: $linkCause")
 
 interface LinkConnection {
     val link: GattLink
@@ -91,6 +94,9 @@ sealed interface RuntimeDiagnostic {
 
     /** [platformStatus] è il codice grezzo della piattaforma, se c'è (RFC-005 §7.1). */
     data class LinkEnded(val cause: LinkCause, val platformStatus: Int?) : RuntimeDiagnostic
+
+    /** Il sistema ha lanciato un'eccezione invece di avviare l'operazione. */
+    data class GattOperationFailed(val exceptionType: String) : RuntimeDiagnostic
 
     data class AdapterFailed(val exceptionType: String) : RuntimeDiagnostic
 

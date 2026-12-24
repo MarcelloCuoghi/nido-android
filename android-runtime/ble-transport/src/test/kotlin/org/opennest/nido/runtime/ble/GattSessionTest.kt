@@ -1,10 +1,16 @@
 package org.opennest.nido.runtime.ble
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -14,17 +20,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.GattFailure
 import org.opennest.core.api.GattResult
 import org.opennest.core.api.LinkCause
 import org.opennest.core.api.WriteMode
+import org.opennest.nido.runtime.coordinator.RuntimeDiagnostic
+import org.opennest.nido.runtime.coordinator.RuntimeDiagnostics
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class GattSessionTest {
-    private val ended = mutableListOf<Pair<LinkCause, Int?>>()
+    private val events = mutableListOf<RuntimeDiagnostic>()
+    private val ended get() = events.filterIsInstance<RuntimeDiagnostic.LinkEnded>().map { it.cause to it.platformStatus }
 
     private fun TestScope.session(): Pair<GattSession, ManualClient> {
-        val session = GattSession(backgroundScope, TIMEOUT) { cause, status -> ended += cause to status }
+        val session = GattSession(backgroundScope, TIMEOUT, events::add)
         val client = ManualClient(false, session)
         session.opened(client)
         session.onConnection(true, STATUS_OK)
@@ -225,8 +235,85 @@ class GattSessionTest {
         advanceTimeBy(1_000 + TIMEOUT + 1)
         assertEquals(LinkCause.TIMEOUT, session.lost.await())
         assertEquals(4, client.started.size)
-        advanceTimeBy(10_000)
-        assertEquals("nessuna prova dopo la fine", 4, client.started.size)
+        runCurrent()
+        assertEquals("nessuna prova dopo la fine", 0, backgroundScope.coroutineContext.job.children.count { it.isActive })
+    }
+
+    @Test
+    fun `AND-017 the time spent in the queue does not delay the next probe`() = runTest {
+        val (session, client) = ready()
+        session.watch(LivenessProbe.Rssi, 1_000)
+        val read = async { session.read(REF) }
+        advanceTimeBy(1_600)
+        client.events.onRead(REF, byteArrayOf(1), STATUS_OK)
+        read.await()
+        runCurrent()
+        client.events.onRssi(STATUS_OK)
+        advanceTimeBy(401) // 2 001 ms dall'inizio: la prima prova era partita a 1 000
+        assertEquals(listOf("read a", "rssi", "rssi"), client.started)
+        session.close()
+    }
+
+    @Test
+    fun `an exception from the radio closes the link and not the runtime`() = runBlocking {
+        val process = CoroutineScope(Job() + Dispatchers.Default)
+        val session = GattSession(process, TIMEOUT, events::add)
+        val radio = ManualClient(false, session)
+        session.opened(object : GattClient by radio {
+            override fun discoverServices(): GattFailure? = throw IllegalStateException("stack caduto")
+        })
+        assertTrue(session.read(REF) is GattResult.Failed)
+        assertEquals(LinkCause.TIMEOUT, session.lost.await())
+        assertTrue(process.isActive)
+        assertEquals(1, radio.closed)
+        assertTrue(RuntimeDiagnostic.GattOperationFailed("IllegalStateException") in events)
+        process.coroutineContext.job.cancel()
+    }
+
+    @Test
+    fun `a missing permission is a failed operation`() = runTest {
+        val session = GattSession(backgroundScope, TIMEOUT, RuntimeDiagnostics.NONE)
+        session.opened(object : GattClient by ManualClient(false, session) {
+            override fun readRssi(): GattFailure? = throw SecurityException()
+            override fun discoverServices(): GattFailure? = throw SecurityException()
+        })
+        assertEquals(GattFailure.NOT_PERMITTED, failure(session.read(REF)))
+    }
+
+    /** Thread veri: la caduta può arrivare in qualunque punto della sottoscrizione. */
+    @Test
+    fun `a loss while subscribing keeps the values already received`() = runBlocking {
+        val process = CoroutineScope(Job() + Dispatchers.Default)
+        repeat(3_000) {
+            val session = GattSession(process, TIMEOUT, RuntimeDiagnostics.NONE)
+            val radio = ManualClient(false, session)
+            session.opened(object : GattClient by radio {
+                override fun discoverServices(): GattFailure? = null.also { radio.found() }
+                override fun setNotifications(ref: CharacteristicRef, enabled: Boolean): GattFailure? {
+                    process.launch {
+                        session.onNotification(ref, byteArrayOf(1))
+                        session.onConnection(false, 0x08)
+                    }
+                    return null
+                }
+            })
+            assertEquals(1, process.async { session.notifications(REF).toList() }.await().size)
+            assertEquals(1, radio.closed)
+        }
+        process.coroutineContext.job.cancel()
+    }
+
+    @Test
+    fun `giving up during the discovery does not start the operation`() = runTest {
+        val (session, client) = session()
+        val write = launch { session.write(REF, byteArrayOf(1), WriteMode.WITH_RESPONSE) }
+        runCurrent()
+        write.cancel()
+        runCurrent()
+        client.found()
+        runCurrent()
+        assertEquals(listOf("discover"), client.started)
+        assertEquals(1, session.services().size)
     }
 
     @Test
@@ -243,11 +330,11 @@ class GattSessionTest {
 
     @Test
     fun `a write keeps the value it was called with`() = runTest {
-        val session = GattSession(backgroundScope, TIMEOUT) { _, _ -> }
+        val session = GattSession(backgroundScope, TIMEOUT, RuntimeDiagnostics.NONE)
         val sent = CompletableDeferred<ByteArray>()
         val base = ManualClient(false, session)
         session.opened(object : GattClient by base {
-            override fun write(ref: org.opennest.core.api.CharacteristicRef, value: ByteArray, mode: WriteMode): GattFailure? {
+            override fun write(ref: CharacteristicRef, value: ByteArray, mode: WriteMode): GattFailure? {
                 sent.complete(value)
                 return null
             }

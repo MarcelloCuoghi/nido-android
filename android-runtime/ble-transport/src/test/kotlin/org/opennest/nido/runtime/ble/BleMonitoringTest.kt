@@ -18,6 +18,7 @@ import org.opennest.adapters.simulator.SimulatedDevice
 import org.opennest.adapters.simulator.SimulatorAdapter
 import org.opennest.adapters.simulator.SimulatorProfiles
 import org.opennest.adapters.simulator.SimulatorVariant
+import org.opennest.core.alarm.IncidentLifecycle
 import org.opennest.core.alarm.RiskFamily
 import org.opennest.core.api.CharacteristicRef
 import org.opennest.core.api.DeviceId
@@ -118,7 +119,7 @@ class BleMonitoringTest {
         snapshot.assessments[id]?.reasons?.contains(ReasonCode.OCCUPANCY_OBSERVED) == true
 
     @Test
-    fun `AND-T12 AND-T38 a long loss raises the alarm and the reconnection does not close it`() = runBlocking {
+    fun `AND-T12 a long loss raises the alarm and the reconnection does not close it`() = runBlocking {
         val (id, _) = device("a")
         runtime.start(null)
         until { id in it.sessions }
@@ -127,8 +128,8 @@ class BleMonitoringTest {
         assertTrue(RuntimeDiagnostic.LinkEnded(LinkCause.TIMEOUT, 0x08) in diagnostics)
         eventually { radio.attempts.last() } // esauriti i tentativi diretti resta la richiesta persistente
         radio.setInRange(id, true)
-        until { occupied(it, id) }
-        assertTrue(engine.snapshot.value.openIncidents.any { it.family == RiskFamily.POSSIBLE_SEPARATION })
+        val back = until { s -> occupied(s, id) && s.openIncidents.any { it.lifecycle == IncidentLifecycle.RESOLUTION_PENDING } }
+        assertTrue(back.openIncidents.any { it.family == RiskFamily.POSSIBLE_SEPARATION })
         assertTrue(store.audit.flatMap { it.safety }.all { it.rejected == null })
     }
 
@@ -154,6 +155,11 @@ class BleMonitoringTest {
         val attempts = radio.attempts.size
         delay(400)
         assertEquals(attempts, radio.attempts.size)
+        // Prima un avviso, poi l'allarme critico: la seduta non risulta mai vuota.
+        eventually { engine.snapshot.value.openIncidents.any { it.family == RiskFamily.MONITORING_DEGRADED } }
+        assertTrue(engine.snapshot.value.openIncidents.none { it.family == RiskFamily.POSSIBLE_SEPARATION })
+        untilSeparation()
+        assertTrue(id in engine.snapshot.value.sessions)
         blockers.value = emptySet()
         until { occupied(it, id) && ReasonCode.RADIO_OFF !in it.assessments.getValue(id).reasons }
         assertTrue(radio.attempts.size > attempts)
@@ -179,11 +185,16 @@ class BleMonitoringTest {
         val (id, device) = device("a")
         runtime.start(null)
         until { id in it.sessions }
+        val subscriptions = radio.subscriptions.get()
+        assertTrue(subscriptions > 0)
         device.info = FirmwareInfo(pad.model, "sim-hw-1", "sim-fw-2")
         radio.setInRange(id, false)
         radio.setInRange(id, true)
         eventually { diagnostics.any { it is RuntimeDiagnostic.FirmwareUnsupported } }
         eventually { !records.getValue(id).firmwareSupported }
+        device.setLoad(LoadState.NO_LOAD)
+        delay(300)
+        assertEquals("attach non si raccoglie", subscriptions, radio.subscriptions.get())
         assertTrue("la sessione non si chiude", id in engine.snapshot.value.sessions)
     }
 

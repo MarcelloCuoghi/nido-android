@@ -1,11 +1,13 @@
 package org.opennest.nido.runtime.ble
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.opennest.core.api.DeviceId
+import org.opennest.core.api.LinkCause
 import org.opennest.nido.runtime.coordinator.DeviceTransport
 import org.opennest.nido.runtime.coordinator.LinkConnection
-import org.opennest.nido.runtime.coordinator.RuntimeDiagnostic
 import org.opennest.nido.runtime.coordinator.RuntimeDiagnostics
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,26 +41,22 @@ class BleTransport(
 
     override suspend fun connect(deviceId: DeviceId): LinkConnection {
         val direct = (directFailures[deviceId] ?: 0) < policy.directAttempts
-        val session = GattSession(scope, policy.operationTimeoutMs) { cause, status ->
-            diagnostics.report(RuntimeDiagnostic.LinkEnded(cause, status))
-        }
-        var ready = false
+        val probe = probeOf(deviceId)
+        val session = GattSession(scope, policy.operationTimeoutMs, diagnostics)
         try {
             session.opened(driver.open(deviceId, autoConnect = !direct, session))
             if (direct) {
-                withTimeoutOrNull(policy.directTimeoutMs) { session.connected.await() } ?: throw GattConnectException(null)
-            } else {
-                session.connected.await() // senza limite: AND-019
+                withTimeoutOrNull(policy.directTimeoutMs) { session.connected.await() } ?: session.end(LinkCause.TIMEOUT)
             }
-            ready = true
-        } catch (e: GattConnectException) {
+            session.connected.await() // la richiesta persistente non ha limite (AND-019)
+        } catch (e: Exception) {
+            session.close()
+            currentCoroutineContext().ensureActive() // una rinuncia non è un tentativo fallito
             if (direct) directFailures.merge(deviceId, 1, Int::plus)
             throw e
-        } finally {
-            if (!ready) session.close()
         }
         directFailures.remove(deviceId)
-        session.watch(probeOf(deviceId), policy.linkLivenessMs)
+        session.watch(probe, policy.linkLivenessMs)
         return session
     }
 }

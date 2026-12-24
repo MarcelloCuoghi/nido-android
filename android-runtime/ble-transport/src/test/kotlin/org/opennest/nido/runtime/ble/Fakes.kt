@@ -15,6 +15,7 @@ import org.opennest.core.api.GattServiceInfo
 import org.opennest.core.api.WriteMode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 val REF = CharacteristicRef("service", "a")
 val OTHER_REF = CharacteristicRef("service", "b")
@@ -68,6 +69,7 @@ class SimulatedRadio(private val scope: CoroutineScope) : GattDriver {
 
     private val peers = ConcurrentHashMap<DeviceId, Peer>()
     val attempts = CopyOnWriteArrayList<Boolean>()
+    val subscriptions = AtomicInteger()
 
     /** Periferica bloccata: collegamento aperto, nessuna risposta e nessuna notifica (AND-T31 c). */
     @Volatile
@@ -131,6 +133,7 @@ class SimulatedRadio(private val scope: CoroutineScope) : GattDriver {
         override fun setNotifications(ref: CharacteristicRef, enabled: Boolean) = answer { link ->
             collectors.remove(ref)?.cancel()
             if (enabled) {
+                subscriptions.incrementAndGet()
                 collectors[ref] = launch {
                     link.notifications(ref).collect { if (!frozen) events.onNotification(ref, it) }
                 }
