@@ -8,7 +8,7 @@ import org.opennest.core.api.ReasonCode
 
 internal data class AlertText(val title: Int, val body: Int)
 
-/** Il monitoraggio non funziona come dovrebbe: conta più di una batteria scarica, che il Core aggiunge a ogni motivo. */
+/** Il monitoraggio non funziona come dovrebbe: una batteria scarica, che il Core aggiunge a ogni motivo, non deve nasconderlo. */
 private val DEGRADING = setOf(
     ReasonCode.SENSOR_STATE_UNKNOWN, ReasonCode.OBSERVATION_STALE, ReasonCode.DEVICE_FAULT,
     ReasonCode.NEGATIVE_EVIDENCE_UNVERIFIED, ReasonCode.FIRMWARE_UNSUPPORTED, ReasonCode.PROFILE_RESEARCH_ONLY,
@@ -46,7 +46,8 @@ internal fun textOf(intent: AlarmIntent, monitoringClass: MonitoringClass?): Ale
                     byClass(R.string.nido_alert_transit_pad, R.string.nido_alert_transit_clip, R.string.nido_alert_degraded)
                 ReasonCode.RADIO_OFF in reasons -> R.string.nido_alert_radio_off
                 ReasonCode.PERMISSION_MISSING in reasons -> R.string.nido_alert_permission
-                ReasonCode.BATTERY_LOW in reasons && reasons.none { it in DEGRADING } -> R.string.nido_alert_battery
+                ReasonCode.BATTERY_LOW in reasons ->
+                    if (reasons.any { it in DEGRADING }) R.string.nido_alert_degraded_battery else R.string.nido_alert_battery
                 else -> R.string.nido_alert_degraded
             },
         )

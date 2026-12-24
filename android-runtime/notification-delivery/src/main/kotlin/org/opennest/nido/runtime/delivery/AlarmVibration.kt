@@ -72,16 +72,20 @@ internal class AlarmVibration(
         return ACCEPTED
     }
 
-    /** Avviso breve. Non sostituisce una vibrazione continua: Android tiene solo l'ultima richiesta di ogni app. */
+    /**
+     * Avviso breve. Non sostituisce una vibrazione continua, perché Android tiene solo l'ultima richiesta di ogni app:
+     * allora si rinnova quella, così un guasto si vede anche qui.
+     */
     fun once(): DeliveryOutcome {
         if (!vibrator.hasVibrator()) return NO_VIBRATOR
-        if (owners.isEmpty()) vibrate(VibrationEffect.createWaveform(longArrayOf(0, 200, 150, 200), -1))
+        if (owners.isEmpty()) vibrate(VibrationEffect.createWaveform(longArrayOf(0, 200, 150, 200), -1)) else vibrateContinuously()
         return ACCEPTED
     }
 
     fun stop(owner: String) {
         owners.remove(owner)
         if (owners.isNotEmpty()) return
+        vibrator.cancel() // per primo: un errore qui sotto non deve lasciarla accesa
         if (repeat != null) {
             repeat?.cancel()
             repeat = null
@@ -91,7 +95,6 @@ internal class AlarmVibration(
                 // la registrazione non era riuscita
             }
         }
-        vibrator.cancel()
     }
 
     private suspend fun renew() = lock.withLock {

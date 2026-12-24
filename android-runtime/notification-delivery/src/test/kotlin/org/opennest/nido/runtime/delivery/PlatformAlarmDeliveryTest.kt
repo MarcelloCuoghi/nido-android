@@ -52,7 +52,9 @@ import org.opennest.nido.runtime.coordinator.NotificationChannelIds
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowSystemVibrator
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
@@ -80,6 +82,18 @@ private class FakeTone : AlarmTone {
 
     override fun stop() {
         gain = null
+    }
+}
+
+@Implements(className = "android.os.SystemVibrator", isInAndroidSdk = false)
+class FailingVibrator : ShadowSystemVibrator() {
+    override fun recordVibratePattern(pattern: LongArray, repeat: Int) {
+        check(!broken) { "rotto" }
+        super.recordVibratePattern(pattern, repeat)
+    }
+
+    companion object {
+        var broken = false
     }
 }
 
@@ -259,14 +273,53 @@ class PlatformAlarmDeliveryTest {
         assertEquals("nemmeno quella breve", DeliveryStatus.BLOCKED, send(path).status)
     }
 
+    private fun screenOff() {
+        app.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun screenReceivers() =
+        shadowOf(app).registeredReceivers.count { it.intentFilter.hasAction(Intent.ACTION_SCREEN_OFF) }
+
+    @Test
+    fun `every alarm renews its vibration and leaves nothing behind`() {
+        repeat(2) { round ->
+            send(intent(VIBRATION, incident = "i$round"))
+            assertEquals(1, screenReceivers())
+            screenOff()
+            scope.advanceTimeBy(AlarmVibration.AFTER_SCREEN_OFF_MS + 1)
+            assertTrue("allarme $round", vibrator.isVibrating)
+            screenOff()
+            send(intent(VIBRATION, IntentKind.ALERT_STOP, incident = "i$round", seq = 2))
+            scope.advanceTimeBy(AlarmVibration.REPEAT_MS * 2)
+            assertFalse("fermato prima del rinnovo", vibrator.isVibrating)
+            assertEquals(0, screenReceivers())
+        }
+    }
+
+    @Test
+    @Config(shadows = [FailingVibrator::class])
+    fun `a vibration that stops working is reported`() {
+        send(intent(VIBRATION, incident = "a"))
+        send(intent(VIBRATION, incident = "b"))
+        FailingVibrator.broken = true
+        try {
+            scope.advanceTimeBy(AlarmVibration.REPEAT_MS + 1)
+            assertEquals(
+                setOf("a/1/VIBRATION" to DeliveryStatus.FAILED, "b/1/VIBRATION" to DeliveryStatus.FAILED),
+                updates.map { it.idempotencyKey to it.outcome.status }.toSet(),
+            )
+            val path = intent(VIBRATION, incident = "p", level = AlarmLevel.WARNING, deviceId = null)
+            assertEquals(DeliveryStatus.FAILED, send(path).status)
+        } finally {
+            FailingVibrator.broken = false
+        }
+    }
+
     /** In AOSP il tasto di accensione annulla le vibrazioni delle app, anche d'allarme. */
     @Test
     fun `the alarm vibration comes back after the screen goes off`() {
-        fun screenOff() {
-            app.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
-            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
-            shadowOf(Looper.getMainLooper()).idle()
-        }
         send(intent(VIBRATION))
         val before = awake
         screenOff()
@@ -351,7 +404,7 @@ class PlatformAlarmDeliveryTest {
         val radio = body(ReasonCode.RADIO_OFF, ReasonCode.BATTERY_LOW, level = AlarmLevel.WARNING, of = MonitoringClass.OCCUPANCY)
         assertEquals(R.string.nido_alert_radio_off, radio)
         val stale = body(ReasonCode.OBSERVATION_STALE, ReasonCode.BATTERY_LOW, level = AlarmLevel.WARNING, of = MonitoringClass.OCCUPANCY)
-        assertEquals("la batteria non nasconde un monitoraggio fermo", R.string.nido_alert_degraded, stale)
+        assertEquals("la batteria non nasconde un monitoraggio fermo", R.string.nido_alert_degraded_battery, stale)
         val battery = body(ReasonCode.OCCUPANCY_OBSERVED, ReasonCode.BATTERY_LOW, level = AlarmLevel.WARNING, of = MonitoringClass.OCCUPANCY)
         assertEquals(R.string.nido_alert_battery, battery)
         for (field in R.string::class.java.fields.filter { it.name.startsWith("nido_alert_") }) {
