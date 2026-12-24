@@ -1,6 +1,7 @@
 package org.opennest.nido.runtime.service
 
 import android.app.AlarmManager
+import android.os.Looper
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
@@ -23,7 +24,7 @@ class LivenessAlarmTest {
     private val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
     private val diagnostics = mutableListOf<RuntimeDiagnostic>()
     private val deadlines = DeadlineAlarm(app, diagnostics::add)
-    private val liveness = LivenessAlarm(app, deadlines, joinMs = 1_000, diagnostics::add)
+    private val liveness = LivenessAlarm(app, deadlines, joinMs = 1_000, minSharedQuotaMs = 30_000, diagnostics::add)
 
     @Before
     fun permission() = ShadowAlarmManager.setCanScheduleExactAlarms(true)
@@ -51,6 +52,24 @@ class LivenessAlarmTest {
         assertEquals("resta la scadenza", 1, alarms.scheduledAlarms.size)
         assertTrue(probes().isEmpty())
         assertTrue(diagnostics.isEmpty())
+    }
+
+    @Test
+    fun `without the exact alarm permission the probe leaves the shared quota to the deadlines`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        liveness.set(10_000)
+        assertEquals(listOf(30_000L), probes())
+        liveness.set(40_000)
+        assertEquals(listOf(40_000L), probes())
+    }
+
+    @Test
+    fun `the host knows which alarm has fired`() {
+        deadlines.set(5_000, exact = true)
+        liveness.set(10_000)
+        alarms.scheduledAlarms.sortedBy { it.triggerAtMs }.forEach(alarms::fireAlarm)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(true, false), app.wakeAlarms)
     }
 
     @Test

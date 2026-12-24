@@ -27,7 +27,10 @@ data class BleTransportPolicy(
     /** Tentativi diretti consecutivi falliti, poi solo la richiesta persistente. */
     val directAttempts: Int,
     val linkLivenessMs: Long,
-    /** In sessione, intervallo massimo tra le prove con la CPU sospesa: lo copre un allarme di sistema (AND-025). */
+    /**
+     * In sessione, dopo quanto si chiede il risveglio per una prova con la CPU sospesa (AND-025). Non è un massimo: un
+     * allarme non esatto può arrivare molto dopo, anche senza Doze.
+     */
     val linkLivenessIdleMs: Long,
 ) {
     init {
@@ -86,7 +89,7 @@ class BleTransport(
     @Synchronized
     private fun rearm() {
         val next = watched.filterKeys { it in sessions }.values.mapNotNull { it.probedAt }.minOrNull()?.plus(policy.linkLivenessIdleMs)
-        if (next == armedFor && next != null) return
+        if (next == armedFor) return
         armedFor = next
         wakeUp.set(next?.let { (it - now()).coerceAtLeast(0) })
     }

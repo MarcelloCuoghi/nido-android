@@ -36,11 +36,12 @@ interface MonitoringHost {
     fun onServiceStart(denied: Boolean, reason: String?)
 
     /**
-     * Allarme di una scadenza, sul thread principale, forse in un processo appena avviato dall'allarme stesso. Prima di
+     * Allarme di sistema, sul thread principale, forse in un processo appena avviato dall'allarme stesso. Prima di
      * ritornare deve prendere un wake lock: dopo, la CPU può sospendersi. [done] va chiamato entro 10 secondi, il limite
-     * di un broadcast in foreground.
+     * di un broadcast in foreground. [deadline]: è scattato l'allarme delle scadenze, che quindi non è più impostato;
+     * altrimenti quello della prova di vitalità.
      */
-    fun onDeadlineAlarm(done: () -> Unit)
+    fun onWakeAlarm(deadline: Boolean, done: () -> Unit)
 }
 
 interface MonitoringHostProvider {

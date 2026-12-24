@@ -113,21 +113,24 @@ class DeadlineAlarm(private val context: Context, private val diagnostics: (Runt
         false
     }
 
-    private fun intent() = wakeIntent(context, requestCode = 0)
+    private fun intent() = wakeIntent(context, action = null)
 }
 
-/** [requestCode] distingue allarmi indipendenti verso lo stesso receiver. */
-private fun wakeIntent(context: Context, requestCode: Int): PendingIntent = PendingIntent.getBroadcast(
+private const val ACTION_LIVENESS = "org.opennest.nido.runtime.service.LIVENESS"
+
+/** [action] distingue allarmi indipendenti verso lo stesso receiver; `null` = scadenza dell'engine. */
+private fun wakeIntent(context: Context, action: String?): PendingIntent = PendingIntent.getBroadcast(
     context,
-    requestCode,
-    Intent(context, DeadlineAlarmReceiver::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+    0,
+    Intent(context, DeadlineAlarmReceiver::class.java).setAction(action).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 )
 
 /**
  * Allarme di sistema della prova di vitalità (AND-025). Le scadenze dell'engine hanno la precedenza:
  * - non è mai esatto. In AOSP gli allarmi non esatti hanno in Doze una quota propria, più bassa: con il permesso di
- *   allarme esatto la prova non consuma quella delle scadenze. Senza permesso la quota è la stessa per entrambe;
+ *   allarme esatto la prova non consuma quella delle scadenze. Senza permesso la quota è la stessa per entrambe,
+ *   quindi la prova non si chiede prima di [minSharedQuotaMs];
  * - se una scadenza cade entro [joinMs] dopo la prova, la prova aspetta il suo allarme.
  *
  * Arriva a [DeadlineAlarmReceiver] come le scadenze: ogni risveglio serve a entrambe.
@@ -136,6 +139,7 @@ class LivenessAlarm(
     private val context: Context,
     private val deadlines: DeadlineAlarm,
     private val joinMs: Long,
+    private val minSharedQuotaMs: Long,
     private val diagnostics: (RuntimeDiagnostic) -> Unit,
 ) {
     private val alarms = context.getSystemService(AlarmManager::class.java)
@@ -143,9 +147,10 @@ class LivenessAlarm(
     /** `null` toglie l'allarme. */
     fun set(delayMs: Long?) {
         try {
-            val intent = wakeIntent(context, requestCode = 1)
+            val intent = wakeIntent(context, ACTION_LIVENESS)
             if (delayMs == null) return alarms.cancel(intent)
-            val at = SystemClock.elapsedRealtime() + delayMs
+            val delay = if (deadlines.canBeExact()) delayMs else delayMs.coerceAtLeast(minSharedQuotaMs)
+            val at = SystemClock.elapsedRealtime() + delay
             val deadline = deadlines.armedAt
             // Resta impostato, solo più tardi: la scadenza potrebbe essere annullata.
             val shifted = if (deadline != null && deadline in at..at + joinMs) at + joinMs else at
@@ -259,12 +264,13 @@ class WakeDeadlineScheduler(
 }
 
 /**
- * Riceve l'allarme delle scadenze. Il sistema tiene sveglia la CPU solo durante `onReceive`: l'host prende il proprio
+ * Riceve gli allarmi delle scadenze e della prova di vitalità. Il sistema tiene sveglia la CPU solo durante `onReceive`: l'host prende il proprio
  * wake lock prima di ritornare. `goAsync` tiene il processo tra quelli da non terminare finché l'host non ha finito.
  */
 class DeadlineAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val result: PendingResult? = goAsync()
-        (context.applicationContext as MonitoringHostProvider).monitoringHost.onDeadlineAlarm { result?.finish() }
+        (context.applicationContext as MonitoringHostProvider).monitoringHost
+            .onWakeAlarm(deadline = intent?.action != ACTION_LIVENESS) { result?.finish() }
     }
 }

@@ -51,10 +51,11 @@ class HostApplication : Application(), MonitoringHostProvider, MonitoringHost {
     override val engine = MutableStateFlow(running)
     val starts = mutableListOf<Pair<Boolean, String?>>()
 
-    var alarms = 0
+    /** `true` = scadenza, `false` = prova di vitalità. */
+    val wakeAlarms = mutableListOf<Boolean>()
 
-    override fun onDeadlineAlarm(done: () -> Unit) {
-        alarms++
+    override fun onWakeAlarm(deadline: Boolean, done: () -> Unit) {
+        wakeAlarms += deadline
         done()
     }
 
