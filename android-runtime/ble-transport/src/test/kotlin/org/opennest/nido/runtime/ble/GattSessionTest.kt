@@ -280,26 +280,19 @@ class GattSessionTest {
         assertEquals(GattFailure.NOT_PERMITTED, failure(session.read(REF)))
     }
 
-    /** Thread veri: la caduta può arrivare in qualunque punto della sottoscrizione. */
+    /** `Unconfined` riprende chi aspetta dentro la caduta stessa: è il momento peggiore. */
     @Test
     fun `a loss while subscribing keeps the values already received`() = runBlocking {
-        val process = CoroutineScope(Job() + Dispatchers.Default)
-        repeat(3_000) {
-            val session = GattSession(process, TIMEOUT, RuntimeDiagnostics.NONE)
-            val radio = ManualClient(false, session)
-            session.opened(object : GattClient by radio {
-                override fun discoverServices(): GattFailure? = null.also { radio.found() }
-                override fun setNotifications(ref: CharacteristicRef, enabled: Boolean): GattFailure? {
-                    process.launch {
-                        session.onNotification(ref, byteArrayOf(1))
-                        session.onConnection(false, 0x08)
-                    }
-                    return null
-                }
-            })
-            assertEquals(1, process.async { session.notifications(REF).toList() }.await().size)
-            assertEquals(1, radio.closed)
-        }
+        val process = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val session = GattSession(process, TIMEOUT, RuntimeDiagnostics.NONE)
+        val client = ManualClient(false, session)
+        session.opened(client)
+        val values = process.async { session.notifications(REF).toList() }
+        client.found()
+        session.onNotification(REF, byteArrayOf(1))
+        session.onConnection(false, 0x08)
+        assertEquals(1, values.await().size)
+        assertEquals(1, client.closed)
         process.coroutineContext.job.cancel()
     }
 
