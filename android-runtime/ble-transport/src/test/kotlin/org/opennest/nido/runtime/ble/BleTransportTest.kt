@@ -66,6 +66,16 @@ class BleTransportTest {
         return connection to client
     }
 
+    /** Come [watched], con le notifiche attive. */
+    private suspend fun TestScope.beating(transport: BleTransport, device: DeviceId = id): Pair<LinkConnection, ManualClient> {
+        val (connection, client) = watched(transport, device)
+        backgroundScope.launch { connection.link.notifications(REF).collect {} }
+        runCurrent()
+        client.events.onSubscription(REF, STATUS_OK)
+        runCurrent()
+        return connection to client
+    }
+
     @Test
     fun `AND-025 after a suspension the probe starts at the wake up and finds a frozen peripheral`() = runTest {
         sessions.value = setOf(id)
@@ -202,7 +212,7 @@ class BleTransportTest {
 
     @Test
     fun `AND-T49 a silent heartbeat link is closed after the limit`() = runTest {
-        val (connection, client) = watched(transport(beat))
+        val (connection, client) = beating(transport(beat))
         repeat(3) {
             advanceTimeBy(19_000)
             client.events.onNotification(OTHER_REF, byteArrayOf(1)) // tace solo il primario, o si perde qualche notifica
@@ -221,14 +231,14 @@ class BleTransportTest {
     @Test
     fun `AND-026 a failed answer is not traffic and each link counts from its start`() = runTest {
         val transport = transport(beat)
-        val (connection, client) = watched(transport)
+        val (connection, client) = beating(transport)
         launch { connection.link.read(REF) }
         advanceTimeBy(4_000)
         client.events.onRead(REF, ByteArray(0), 0x85)
         advanceTimeBy(16_001)
         assertTrue(connection.lost.isCompleted)
         assertEquals(LinkCause.TIMEOUT, connection.lost.await())
-        val (again, _) = watched(transport)
+        val (again, _) = beating(transport)
         advanceTimeBy(19_999)
         assertFalse("non dall'ultimo dato di prima", again.lost.isCompleted)
         again.close()
@@ -238,14 +248,14 @@ class BleTransportTest {
     fun `AND-T49 with the screen off the alarm follows the data and an expired silence closes at the wake up`() = runTest {
         sessions.value = setOf(id)
         val transport = transport(beat)
-        val (connection, client) = watched(transport)
+        val (connection, client) = beating(transport)
         assertEquals(listOf(20_000L), wakeUps.filterNotNull())
         advanceTimeBy(500)
         client.events.onNotification(REF, byteArrayOf(1))
         assertEquals("spostamento troppo piccolo", 1, wakeUps.filterNotNull().size)
         advanceTimeBy(5_000)
         client.events.onNotification(REF, byteArrayOf(1))
-        assertEquals(20_000L, wakeUps.last())
+        assertEquals(listOf(20_000L, 20_000L), wakeUps.filterNotNull())
         advanceTimeBy(500)
         client.events.onNotification(REF, byteArrayOf(1))
 
@@ -263,6 +273,41 @@ class BleTransportTest {
         assertTrue(RuntimeDiagnostic.HeartbeatSilent(120_000) in diagnostics)
         assertEquals(null, wakeUps.last())
         assertFalse(0L in wakeUps)
+    }
+
+    @Test
+    fun `AND-026 without a subscription nobody is expected to talk`() = runTest {
+        sessions.value = setOf(id)
+        val (connection, client) = watched(transport(beat))
+        advanceTimeBy(100_000)
+        assertFalse(connection.lost.isCompleted)
+        val collecting = launch { connection.link.notifications(REF).collect {} }
+        runCurrent()
+        client.events.onSubscription(REF, STATUS_OK)
+        advanceTimeBy(19_000)
+        assertFalse("si conta da qui", connection.lost.isCompleted)
+        collecting.cancel()
+        runCurrent()
+        client.events.onSubscription(REF, STATUS_OK)
+        advanceTimeBy(100_000)
+        assertFalse(connection.lost.isCompleted)
+        connection.close()
+    }
+
+    @Test
+    fun `AND-026 the alarm moves back for a device that expires sooner`() = runTest {
+        val other = DeviceId("other")
+        sessions.value = setOf(id, other)
+        val profiles = mapOf(id to profile(UpdateMode.ON_CHANGE, REF), other to beat)
+        val transport = BleTransport(
+            backgroundScope, driver, policy, safety, profiles::get, sessions, { testScheduler.currentTime }, { wakeUps += it },
+        )
+        val (first, _) = watched(transport)
+        val (second, _) = beating(transport, other)
+        assertEquals(listOf(900_000L, 20_000L), wakeUps.filterNotNull())
+        second.close()
+        assertEquals(900_000L, wakeUps.last())
+        first.close()
     }
 
     @Test

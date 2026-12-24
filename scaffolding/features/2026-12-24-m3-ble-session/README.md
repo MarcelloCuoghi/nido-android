@@ -42,8 +42,9 @@ Ogni passo è una PR a sé.
 | 2026-12-24 | Una scadenza che cade poco dopo la prova la porta con sé: l'allarme della prova si sposta, non si toglie | §7.4: un solo risveglio per entrambe. La scadenza potrebbe però essere annullata |
 | 2026-12-24 | L'allarme della prova si distingue da quello delle scadenze: l'allarme di riserva parte solo con il secondo | Se il processo parte per la prova, la scadenza può essere ancora impostata e la riserva la ritarderebbe |
 | 2026-12-24 | Ogni prova sposta avanti l'allarme | A telefono sveglio non scatta mai e non consuma quota |
-| 2026-12-24 | Senza un `heartbeatSilenceMs` nei limiti di AND-026 un profilo `HEARTBEAT` non si collega | Meglio nessun monitoraggio visibile che un collegamento morto non rilevato |
-| 2026-12-24 | I dati ricevuti spostano avanti l'allarme del silenzio, al massimo una volta al secondo | Finché arrivano non scatta e non consuma quota. Se scatta poco prima della scadenza si reimposta |
+| 2026-12-24 | Senza un `heartbeatSilenceMs` nei limiti di AND-026 un profilo `HEARTBEAT` non si collega | Un collegamento morto non rilevato sarebbe peggio |
+| 2026-12-24 | Il silenzio si conta solo con una sottoscrizione attiva | Con un firmware non supportato Nido non si iscrive: chiuderebbe di continuo un collegamento che funziona, fino all'allarme critico |
+| 2026-12-24 | I dati ricevuti spostano avanti l'allarme del silenzio, a passi di un decimo del limite | Finché arrivano non scatta e non consuma quota. Se scatta poco prima della scadenza si reimposta |
 | 2026-12-24 | Nessun valore predefinito per i tempi | §16: `linkLivenessMs` è da misurare |
 | 2026-12-24 | Il driver riceve da fuori la corrispondenza tra `DeviceId` e `BluetoothDevice` | L'associazione salvata dipende da M2; l'indirizzo non entra nella diagnostica (AND-T40) |
 | 2026-12-24 | Resta `connectGatt` con `TRANSPORT_LE` | È deprecato solo da API 37; compiliamo con 36 |
@@ -56,6 +57,7 @@ Ogni passo è una PR a sé.
 - **Tipo di indirizzo.** Con `autoConnect` un indirizzo casuale mai visto dal telefono può non connettersi: chi fornisce il `BluetoothDevice` deve indicarne il tipo (`getRemoteLeDevice`, API 33). Da provare (AND-T13).
 - **Collegamento a Nido.** `onWakeAlarm` deve chiamare anche `BleTransport.onWake`: va aggiunto quando il trasporto si collega all'app.
 - **Tempi a schermo spento.** La prova di vitalità ha un allarme di sistema (AND-025); in Doze può comunque arrivare tardi. Il ritardo si legge in `LivenessProbed` e va misurato (AND-T48). Senza permesso di allarme esatto la prova condivide la quota delle scadenze: in AOSP 7 allarmi l'ora, quindi `LivenessAlarm` non la chiede prima di `minSharedQuotaMs`, da scegliere con le misure. In AOSP un allarme non esatto può arrivare anche ben oltre l'istante chiesto, pure senza Doze.
+- **Configurazione non valida.** Il coordinatore riprova soltanto: il dispositivo sembra fuori portata. Prima di collegare il trasporto all'app va controllata all'avvio e mostrata come blocco.
 - **Silenzio `HEARTBEAT` a schermo spento.** Usa lo stesso allarme non esatto della prova: può arrivare tardi. Senza permesso di allarme esatto non arriva prima di `minSharedQuotaMs`. Il ritardo si legge in `HeartbeatSilent` (AND-T49 e).
 - **Richiesta persistente rimasta appesa.** Se lo stack Bluetooth riparte senza `ACTION_STATE_CHANGED`, la richiesta aperta potrebbe non connettersi più e nulla se ne accorge. Da misurare (AND-T31 b); il rimedio sarebbe rinnovarla ogni tanto.
 - **Una prova di vitalità a cui la periferica risponde con un errore** chiude il collegamento, come chiede AND-017 alla lettera, anche se la risposta dimostra che è viva. Una caratteristica scelta male, mancante o ambigua darebbe riconnessioni continue: prima di un adattatore reale va trattata come errore di configurazione.

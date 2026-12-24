@@ -177,6 +177,23 @@ class BleMonitoringTest {
         beats.cancel()
     }
 
+    /** Nido non raccoglie i dati di un firmware che non conosce: il silenzio è il suo, non della periferica. */
+    @Test
+    fun `AND-T49 an unsupported firmware does not count as silence`() = runBlocking {
+        val (id, device) = device("a", profile = beat)
+        val beats = scope.launch { while (true) { device.emitHeartbeat(); delay(50) } }
+        runtime.start(null)
+        until { id in it.sessions }
+        device.info = FirmwareInfo(beat.model, "sim-hw-1", "sim-fw-2")
+        radio.setInRange(id, false)
+        radio.setInRange(id, true)
+        eventually { !records.getValue(id).firmwareSupported }
+        val ended = diagnostics.count { it is RuntimeDiagnostic.LinkEnded }
+        delay(1_500)
+        assertEquals("nessuna chiusura", ended, diagnostics.count { it is RuntimeDiagnostic.LinkEnded })
+        beats.cancel()
+    }
+
     @Test
     fun `AND-T04 AND-T31a radio off closes the link without waiting for callbacks`() = runBlocking {
         val (id, _) = device("a")

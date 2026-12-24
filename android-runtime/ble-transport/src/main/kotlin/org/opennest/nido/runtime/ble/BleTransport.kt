@@ -108,7 +108,7 @@ class BleTransport(
      */
     fun onWake() {
         synchronized(this) { watched.values.toList() }.forEach { it.session.wake() }
-        // L'allarme può essere scattato un po' prima della scadenza (vedi [REARM_STEP_MS]).
+        // L'allarme può essere scattato un po' prima della scadenza (vedi [REARM_STEPS]).
         synchronized(this) { if ((nextWake() ?: 0) > now()) rearm() }
     }
 
@@ -133,7 +133,7 @@ class BleTransport(
     }
 
     private fun watchSilence(deviceId: DeviceId, session: GattSession, silenceMs: Long) {
-        session.watchSilence(silenceMs, now, onTraffic = { rearm(REARM_STEP_MS) }) { silentMs ->
+        session.watchSilence(silenceMs, now, onTraffic = { rearm(minStepMs = silenceMs / REARM_STEPS) }) { silentMs ->
             report(RuntimeDiagnostic.HeartbeatSilent(silentMs))
         }
         follow(deviceId, Watched(session) { session.heardAt?.plus(silenceMs) })
@@ -188,7 +188,7 @@ class BleTransport(
     }
 
     private companion object {
-        /** Con molte notifiche al secondo l'allarme non si reimposta a ognuna. */
-        const val REARM_STEP_MS = 1_000L
+        /** L'allarme del silenzio si sposta a passi di un decimo del limite, non a ogni notifica. */
+        const val REARM_STEPS = 10
     }
 }
