@@ -18,6 +18,7 @@
     <string name="nido_alert_radio_off">Bluetooth spento durante il monitoraggio: riaccendilo o verifica il seggiolino.</string>
     <string name="nido_alert_permission">Manca un permesso: il monitoraggio non è operativo. Verifica il seggiolino e apri Nido.</string>
     <string name="nido_alert_degraded">Monitoraggio interrotto o limitato. Verifica il seggiolino.</string>
+    <string name="nido_alert_degraded_battery">Monitoraggio interrotto o limitato, e batteria del dispositivo scarica. Verifica il seggiolino.</string>
     <string name="nido_alert_battery">Batteria del dispositivo del seggiolino scarica.</string>
     <string name="nido_alert_path">Qualcosa sul telefono limita gli avvisi di Nido. Non farci affidamento e apri l\'app per i dettagli.</string>
     <string name="nido_alert_session_pad">All\'avvio il sensore indicava la seduta occupata.</string>
