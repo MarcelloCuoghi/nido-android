@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.res.XmlResourceParser
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -17,12 +18,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.opennest.core.alarm.RiskFamily
 import org.opennest.core.api.DeviceId
+import org.opennest.core.engine.EnginePhase
 import org.opennest.nido.runtime.coordinator.ProtectionReadiness
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
 import java.time.Duration
 
@@ -51,6 +54,17 @@ class NidoAppTest {
         waitFor { runtime.enable(id).join() }
         assertEquals(null, runtime.notice.value)
         return id
+    }
+
+    /** Il sistema tiene sveglia la CPU solo durante `onReceive`: il lock serve prima di ritornare. */
+    @Test
+    fun `alarm wake`() {
+        ShadowPowerManager.clearWakeLocks()
+        val done = CompletableDeferred<Unit>()
+        app.monitoringHost.onDeadlineAlarm { done.complete(Unit) }
+        assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
+        waitFor { withTimeout(6_000) { done.await() } } // prima del limite di 8 s: il ripristino è finito davvero
+        assertEquals(EnginePhase.RUNNING, waitFor { runtime.engine.first { it.phase != EnginePhase.STARTING } }.phase)
     }
 
     @Test

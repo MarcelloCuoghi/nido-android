@@ -12,10 +12,14 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.opennest.adapters.simulator.SimulatedDevice
 import org.opennest.adapters.simulator.SimulatorAdapter
 import org.opennest.core.alarm.AlarmUserAction
@@ -32,17 +36,20 @@ import org.opennest.nido.runtime.coordinator.EnableResult
 import org.opennest.nido.runtime.coordinator.MonitoringCoordinator
 import org.opennest.nido.runtime.coordinator.ProtectionReadiness
 import org.opennest.nido.runtime.coordinator.RecoveryReason
+import org.opennest.nido.runtime.coordinator.RuntimeBlocker
 import org.opennest.nido.runtime.coordinator.RuntimeHealthSnapshot
 import org.opennest.nido.runtime.recovery.ProcessHistory
 import org.opennest.nido.runtime.recovery.RoomConfigStore
 import org.opennest.nido.runtime.recovery.RoomStateStore
 import org.opennest.nido.runtime.service.AndroidMonotonicClock
 import org.opennest.nido.runtime.service.AndroidWallClock
+import org.opennest.nido.runtime.service.DeadlineAlarm
 import org.opennest.nido.runtime.service.MissingAlertDelivery
 import org.opennest.nido.runtime.service.MonitoringHost
 import org.opennest.nido.runtime.service.MonitoringHostProvider
 import org.opennest.nido.runtime.service.MonitoringService
-import org.opennest.nido.runtime.service.ProcessDeadlineScheduler
+import org.opennest.nido.runtime.service.TimedWakeLock
+import org.opennest.nido.runtime.service.WakeDeadlineScheduler
 import org.opennest.nido.runtime.service.createNotificationChannels
 import org.opennest.nido.runtime.simulated.SimulatedTransport
 import java.util.UUID
@@ -76,6 +83,9 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     private val scope = CoroutineScope(Job() + Dispatchers.Default)
     private val transport = SimulatedTransport()
     private val serviceDenied = AtomicBoolean(false)
+    private val processing = TimedWakeLock(context, "nido:deadline", ::log)
+    private val deadlineAlarm = DeadlineAlarm(context, ::log)
+    private val deadlines = CompletableDeferred<WakeDeadlineScheduler>()
     private val platform = CompletableDeferred<AndroidPlatformStatus>()
     private val coordinator = CompletableDeferred<MonitoringCoordinator>()
     private val engineHost = CompletableDeferred<OpenNestEngine>()
@@ -101,8 +111,12 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
         val process = withContext(Dispatchers.IO) { ProcessHistory(context).begin() }
         val clock = AndroidMonotonicClock(process.boot)
         val status = AndroidPlatformStatus(context, serviceDenied = serviceDenied::get)
+        val scheduler = WakeDeadlineScheduler(
+            scope, clock, deadlineAlarm, TimedWakeLock(context, "nido:critical-window", ::log), processing,
+            WAKE_MARGIN_MS, PROCESSING_MS, FALLBACK_ALARM_MS, ::log,
+        )
         val host = OpenNestEngine(
-            scope, clock, AndroidWallClock, ProcessDeadlineScheduler(scope, clock), RoomStateStore(context), MissingAlertDelivery,
+            scope, clock, AndroidWallClock, scheduler, RoomStateStore(context), MissingAlertDelivery,
             SimulationPolicy.safety, SimulationPolicy.alarm,
             AuditIdentity(UUID.randomUUID().toString(), context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"),
             diagnostics = { log(it) },
@@ -120,7 +134,12 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
                 mutableHealth.value = snapshot
             }
         }
+        scope.launch {
+            status.blockers.map { RuntimeBlocker.EXACT_ALARM_PERMISSION_MISSING in it }.distinctUntilChanged().drop(1)
+                .collect { scheduler.rearm() }
+        }
         platform.complete(status)
+        deadlines.complete(scheduler)
         runtime.start(process.previous)
         engineHost.complete(host)
         coordinator.complete(runtime)
@@ -136,6 +155,25 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
     override fun onServiceStart(denied: Boolean, reason: String?) {
         if (denied) log("ServiceDenied($reason)")
         if (serviceDenied.getAndSet(denied) != denied) scope.launch { platform.await().refresh() }
+    }
+
+    /**
+     * In un processo appena avviato la scadenza la recupera il ripristino dell'engine. Il servizio non c'è ancora: il
+     * processo resta protetto solo fino a [done], e un allarme di riserva copre il caso in cui termini prima.
+     */
+    override fun onDeadlineAlarm(done: () -> Unit) {
+        processing.hold(PROCESSING_MS)
+        deadlineAlarm.armFallback(FALLBACK_ALARM_MS)
+        scope.launch {
+            try {
+                withTimeoutOrNull(BROADCAST_MS) {
+                    deadlines.await().onAlarm()
+                    engineHost.await()
+                }
+            } finally {
+                done()
+            }
+        }
     }
 
     /** L'app è visibile: è il momento ammesso per riprovare ad avviare il servizio (RFC-005 §4.5). */
@@ -211,5 +249,15 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
 
     private companion object {
         const val TAG = "Nido"
+
+        // Valori di simulazione, da misurare (AND-T25).
+        const val WAKE_MARGIN_MS = 5_000L
+        const val PROCESSING_MS = 20_000L
+
+        /** Oltre 2 minuti: in AOSP due crash più ravvicinati bloccano gli avvii dal background. */
+        const val FALLBACK_ALARM_MS = 150_000L
+
+        /** Sotto i 10 secondi concessi a un broadcast in foreground. */
+        const val BROADCAST_MS = 8_000L
     }
 }

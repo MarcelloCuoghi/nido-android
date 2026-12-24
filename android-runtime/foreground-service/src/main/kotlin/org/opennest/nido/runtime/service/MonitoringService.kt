@@ -34,6 +34,13 @@ interface MonitoringHost {
 
     /** [denied]: il sistema ha rifiutato il servizio in foreground. Diventa un blocco della prontezza (AND-T15). */
     fun onServiceStart(denied: Boolean, reason: String?)
+
+    /**
+     * Allarme di una scadenza, sul thread principale, forse in un processo appena avviato dall'allarme stesso. Prima di
+     * ritornare deve prendere un wake lock: dopo, la CPU può sospendersi. [done] va chiamato entro 10 secondi, il limite
+     * di un broadcast in foreground.
+     */
+    fun onDeadlineAlarm(done: () -> Unit)
 }
 
 interface MonitoringHostProvider {
