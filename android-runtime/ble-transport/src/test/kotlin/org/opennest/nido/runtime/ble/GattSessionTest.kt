@@ -257,7 +257,10 @@ class GattSessionTest {
     @Test
     fun `an exception from the radio closes the link and not the runtime`() = runBlocking {
         val process = CoroutineScope(Job() + Dispatchers.Default)
-        val session = GattSession(process, TIMEOUT, events::add)
+        val session = GattSession(process, TIMEOUT) {
+            events += it
+            error("diagnostica")
+        }
         val radio = ManualClient(false, session)
         session.opened(object : GattClient by radio {
             override fun discoverServices(): GattFailure? = throw IllegalStateException("stack caduto")

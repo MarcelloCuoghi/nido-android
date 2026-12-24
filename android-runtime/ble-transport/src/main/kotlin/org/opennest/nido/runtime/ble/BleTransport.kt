@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.opennest.core.api.DeviceId
 import org.opennest.core.api.LinkCause
+import org.opennest.nido.runtime.coordinator.ConnectFailedException
 import org.opennest.nido.runtime.coordinator.DeviceTransport
 import org.opennest.nido.runtime.coordinator.LinkConnection
 import org.opennest.nido.runtime.coordinator.RuntimeDiagnostics
@@ -49,6 +50,8 @@ class BleTransport(
                 withTimeoutOrNull(policy.directTimeoutMs) { session.connected.await() } ?: session.end(LinkCause.TIMEOUT)
             }
             session.connected.await() // la richiesta persistente non ha limite (AND-019)
+            // Il tempo può scadere insieme alla connessione: allora la sessione è già finita.
+            if (session.lost.isCompleted) throw ConnectFailedException(session.lost.await())
         } catch (e: Exception) {
             session.close()
             currentCoroutineContext().ensureActive() // una rinuncia non è un tentativo fallito

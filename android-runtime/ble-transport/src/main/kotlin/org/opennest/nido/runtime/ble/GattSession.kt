@@ -103,7 +103,12 @@ internal class GattSession(
         queues.forEach { it.close() }
         connected.completeExceptionally(ConnectFailedException(cause))
         client?.close()
-        diagnostics.report(RuntimeDiagnostic.LinkEnded(cause, status))
+        report(RuntimeDiagnostic.LinkEnded(cause, status))
+    }
+
+    /** Un difetto della diagnostica non deve fermare il runtime. */
+    private fun report(event: RuntimeDiagnostic) {
+        runCatching { diagnostics.report(event) }
     }
 
     // --- GattLink ---
@@ -131,7 +136,7 @@ internal class GattSession(
         try {
             val result = enqueue { run<Unit>(Kind.SUBSCRIBE, ref) { it.setNotifications(ref, true) } }
             // A collegamento caduto si consegnano comunque le notifiche già arrivate.
-            if (result is GattResult.Failed && !lost.isCompleted) throw GattSubscriptionException(result.reason)
+            if (result is GattResult.Failed && result.reason != GattFailure.LINK_LOST && !lost.isCompleted) throw GattSubscriptionException(result.reason)
             for (value in values) emit(value)
         } finally {
             val active = synchronized(lock) { subscriptions.remove(ref, values) }
@@ -225,8 +230,8 @@ internal class GattSession(
             GattFailure.NOT_PERMITTED
         } catch (e: Exception) {
             // Per esempio lo stack Bluetooth caduto. Non deve arrivare a [scope], che è quello di tutto il runtime.
-            diagnostics.report(RuntimeDiagnostic.GattOperationFailed(e::class.simpleName ?: "Exception"))
             end(LinkCause.TIMEOUT)
+            report(RuntimeDiagnostic.GattOperationFailed(e::class.simpleName ?: "Exception"))
             GattFailure.OTHER
         }
         if (refused != null) return if (release(operation)) GattResult.Failed(refused, null) else LINK_LOST

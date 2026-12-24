@@ -70,6 +70,18 @@ class BleTransportTest {
     }
 
     @Test
+    fun `a link that is already over is a failed attempt`() = runTest {
+        val transport = transport()
+        driver.onOpen = {
+            it.events.onConnection(true, STATUS_OK)
+            it.events.onConnection(false, 0x08)
+        }
+        val failure = runCatching { transport.connect(id) }.exceptionOrNull()
+        assertEquals(LinkCause.TIMEOUT, (failure as ConnectFailedException).linkCause)
+        assertEquals(1, driver.clients.single().closed)
+    }
+
+    @Test
     fun `an attempt that cannot start counts as failed`() = runTest {
         val transport = transport()
         driver.onOpen = { error("radio") }
