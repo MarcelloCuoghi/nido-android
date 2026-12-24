@@ -63,7 +63,7 @@ class NidoAppTest {
     fun `alarm wake`() {
         ShadowPowerManager.clearWakeLocks()
         val done = CompletableDeferred<Unit>()
-        app.monitoringHost.onDeadlineAlarm { done.complete(Unit) }
+        app.monitoringHost.onWakeAlarm(deadline = true) { done.complete(Unit) }
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
         waitFor { withTimeout(6_000) { done.await() } } // prima del limite di 8 s: il ripristino è finito davvero
         assertEquals(EnginePhase.RUNNING, waitFor { runtime.engine.first { it.phase != EnginePhase.STARTING } }.phase)

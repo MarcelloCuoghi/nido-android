@@ -166,9 +166,10 @@ internal class NidoRuntime(private val context: Context) : MonitoringHost {
      * In un processo appena avviato la scadenza la recupera il ripristino dell'engine. Il servizio non c'è ancora: il
      * processo resta protetto solo fino a [done], e un allarme di riserva copre il caso in cui termini prima.
      */
-    override fun onDeadlineAlarm(done: () -> Unit) {
+    override fun onWakeAlarm(deadline: Boolean, done: () -> Unit) {
         processing.hold(PROCESSING_MS)
-        deadlineAlarm.armFallback(FALLBACK_ALARM_MS)
+        // Con l'allarme della prova quello delle scadenze può essere ancora impostato: la riserva lo ritarderebbe.
+        if (deadline) deadlineAlarm.armFallback(FALLBACK_ALARM_MS)
         scope.launch {
             try {
                 withTimeoutOrNull(BROADCAST_MS) {

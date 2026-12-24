@@ -296,6 +296,6 @@ class WakeDeadlineSchedulerTest {
         schedule(after(1_000), NORMAL)
         alarms.fireAlarm(alarm())
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, app.alarms)
+        assertEquals(listOf(true), app.wakeAlarms)
     }
 }

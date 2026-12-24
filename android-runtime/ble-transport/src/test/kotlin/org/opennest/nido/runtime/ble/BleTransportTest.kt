@@ -73,11 +73,32 @@ class BleTransportTest {
         runCurrent()
         assertEquals(listOf("read a"), client.started)
         assertEquals("il prossimo allarme parte da questa prova", 900_000L, wakeUps.last())
+        client.events.onRead(REF, byteArrayOf(1), STATUS_OK)
+        runCurrent()
+        assertEquals("una sola prova, non quelle saltate", listOf("read a"), client.started)
+        advanceTimeBy(60_000)
+        runCurrent()
         assertFalse("nessun allarme immediato inutile", 0L in wakeUps)
         assertTrue(RuntimeDiagnostic.LivenessProbed(840_000) in diagnostics)
         advanceTimeBy(5_001)
         assertEquals(LinkCause.TIMEOUT, connection.lost.await())
         assertEquals("nessun collegamento da provare", null, wakeUps.last())
+    }
+
+    @Test
+    fun `AND-025 the end of an old link does not stop the watch of the new one`() = runTest {
+        sessions.value = setOf(id)
+        val transport = transport(profile(UpdateMode.ON_CHANGE, REF))
+        val (old, _) = watched(transport)
+        advanceTimeBy(1_000)
+        val (current, client) = watched(transport)
+        old.close()
+        assertEquals(900_000L, wakeUps.last())
+        suspendedMs = 900_000
+        transport.onWake()
+        runCurrent()
+        assertEquals(listOf("read a"), client.started)
+        current.close()
     }
 
     @Test
