@@ -259,6 +259,13 @@ class CoordinatorTest {
         eventually { transport.connections >= 3 }
     }
 
+    @Test
+    fun `the wait between attempts grows up to a limit and varies`() {
+        assertEquals(listOf(250L, 500L, 1_000L), (0..2).map { DeviceConnection.retryDelayMs(it, 0.0) })
+        assertEquals(30_000L, DeviceConnection.retryDelayMs(1_000, 0.0))
+        assertEquals(37_500L, DeviceConnection.retryDelayMs(1_000, 1.0))
+    }
+
     // --- Firmware ---
 
     @Test
