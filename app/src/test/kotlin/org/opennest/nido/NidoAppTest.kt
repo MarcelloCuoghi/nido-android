@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.res.XmlResourceParser
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -58,8 +59,10 @@ class NidoAppTest {
     @Test
     fun `alarm wake`() {
         ShadowPowerManager.clearWakeLocks()
-        app.monitoringHost.onDeadlineAlarm()
+        val done = CompletableDeferred<Unit>()
+        app.monitoringHost.onDeadlineAlarm { done.complete(Unit) }
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
+        waitFor { done.await() }
     }
 
     @Test

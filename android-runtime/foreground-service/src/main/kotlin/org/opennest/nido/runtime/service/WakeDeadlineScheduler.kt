@@ -56,8 +56,63 @@ class TimedWakeLock(context: Context, private val tag: String, private val diagn
 }
 
 /**
+ * L'unico allarme di sistema delle scadenze. Il `PendingIntent` è sempre lo stesso: ogni allarme sostituisce il
+ * precedente, anche di un processo terminato.
+ */
+class DeadlineAlarm(private val context: Context, private val diagnostics: (RuntimeDiagnostic) -> Unit) {
+    private val alarms = context.getSystemService(AlarmManager::class.java)
+
+    /** All'avvio può restare un allarme del processo precedente. */
+    private var maySurvive = true
+    private var used = false
+
+    fun canBeExact(): Boolean = alarms.canScheduleExactAlarms()
+
+    /** `false`: nessun allarme impostato. Senza permesso, o se l'esatto fallisce, si ripiega sul non esatto. */
+    @Synchronized
+    fun set(delayMs: Long, exact: Boolean): Boolean {
+        used = true
+        maySurvive = true
+        val at = SystemClock.elapsedRealtime() + delayMs
+        val type = AlarmManager.ELAPSED_REALTIME_WAKEUP
+        return exact && guarded { alarms.setExactAndAllowWhileIdle(type, at, intent()) } ||
+            guarded { alarms.setAndAllowWhileIdle(type, at, intent()) }
+    }
+
+    @Synchronized
+    fun cancel() {
+        used = true
+        if (maySurvive && guarded { alarms.cancel(intent()) }) maySurvive = false
+    }
+
+    /**
+     * Un allarme ha avviato il processo ed è già consumato: se il processo termina prima che l'engine ripianifichi, la
+     * scadenza andrebbe persa. Non fa nulla se lo scheduler ha già deciso.
+     */
+    @Synchronized
+    fun armFallback(delayMs: Long) {
+        if (!used) set(delayMs, canBeExact())
+    }
+
+    private fun guarded(block: () -> Unit): Boolean = try {
+        block()
+        true
+    } catch (e: RuntimeException) { // per esempio il permesso revocato tra il controllo e la chiamata
+        diagnostics(RuntimeDiagnostic.DeadlineAlarmFailed(e.javaClass.simpleName))
+        false
+    }
+
+    private fun intent(): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, DeadlineAlarmReceiver::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+}
+
+/**
  * Scadenze dell'engine con la CPU che può sospendersi (RFC-005 §8.1, AND-011). Tre mezzi insieme:
- * - un timer del processo, puntuale finché la CPU è sveglia;
+ * - un timer del processo, che dopo una sospensione è in ritardo di quanto è durata;
  * - in `CRITICAL_WINDOW`, un wake lock fino alla scadenza più [marginMs];
  * - un allarme di sistema, esatto se concesso, che sveglia il telefono e fa ripartire un processo terminato.
  *
@@ -68,45 +123,29 @@ class TimedWakeLock(context: Context, private val tag: String, private val diagn
  * si legge da [RuntimeDiagnostic.DeadlineFired] (AND-T25).
  */
 class WakeDeadlineScheduler(
-    private val context: Context,
     private val scope: CoroutineScope,
     private val clock: MonotonicClock,
+    private val alarm: DeadlineAlarm,
+    private val window: TimedWakeLock,
     private val processing: TimedWakeLock,
     private val marginMs: Long,
     private val processingMs: Long,
     private val diagnostics: (RuntimeDiagnostic) -> Unit,
 ) : DeadlineScheduler {
-    private class Pending(
-        val at: MonotonicInstant,
-        val urgency: DeadlineUrgency,
-        val exact: Boolean,
-        var onDeadline: () -> Unit,
-    ) {
+    private class Pending(val at: MonotonicInstant, val urgency: DeadlineUrgency, val exact: Boolean, val onDeadline: () -> Unit) {
         var timer: Job? = null
+        var alarmSet = false
     }
 
-    private val alarms = context.getSystemService(AlarmManager::class.java)
-    internal val window = TimedWakeLock(context, "nido:critical-window", diagnostics)
     private var pending: Pending? = null
-
-    /** All'avvio può restare un allarme del processo precedente. */
-    private var alarmMaySurvive = true
 
     @Synchronized
     override fun scheduleAt(at: MonotonicInstant, urgency: DeadlineUrgency, onDeadline: () -> Unit) {
-        val exact = alarms.canScheduleExactAlarms()
-        pending?.let {
-            // L'engine ripianifica a ogni input, quasi sempre la stessa scadenza: allarme, timer e lock valgono ancora.
-            if (it.at == at && it.urgency == urgency && it.exact == exact) {
-                it.onDeadline = onDeadline
-                return
-            }
-            it.timer?.cancel()
-        }
-        val next = Pending(at, urgency, exact, onDeadline)
+        val previous = pending
+        val next = Pending(at, urgency, alarm.canBeExact(), onDeadline)
         pending = next
-        val remaining = remainingMs(at)
-        // Il timer per primo: è l'unico mezzo che non dipende dal sistema.
+        // Il timer si rifà sempre: non conta il tempo passato con la CPU sospesa. E per primo: non dipende dal sistema.
+        previous?.timer?.cancel()
         next.timer = scope.launch {
             while (true) {
                 val left = remainingMs(at)
@@ -115,8 +154,26 @@ class WakeDeadlineScheduler(
             }
             fire(next, byAlarm = false)
         }
-        if (urgency == DeadlineUrgency.CRITICAL_WINDOW) window.hold(remaining + marginMs) else window.release()
-        if (remaining > 0L) setAlarm(SystemClock.elapsedRealtime() + remaining, exact) else cancelAlarm()
+        // L'engine ripianifica a ogni input, quasi sempre la stessa scadenza: lock e allarme riusciti valgono ancora.
+        val same = previous != null && previous.at == at && previous.urgency == urgency && previous.exact == next.exact
+        val remaining = remainingMs(at)
+        if (remaining == 0L) processing.hold(processingMs) // la CPU non si fermi prima che il timer parta
+        if (urgency != DeadlineUrgency.CRITICAL_WINDOW) {
+            window.release()
+        } else if (!same || !window.isHeld) {
+            window.hold(remaining + marginMs)
+        }
+        when {
+            remaining == 0L -> alarm.cancel()
+            same && previous?.alarmSet == true -> next.alarmSet = true
+            else -> next.alarmSet = alarm.set(remaining, next.exact)
+        }
+    }
+
+    /** Il permesso di allarme esatto è cambiato: l'engine non lo sa e potrebbe non ripianificare a lungo. */
+    @Synchronized
+    fun rearm() {
+        pending?.let { scheduleAt(it.at, it.urgency, it.onDeadline) }
     }
 
     @Synchronized
@@ -124,76 +181,40 @@ class WakeDeadlineScheduler(
         pending?.timer?.cancel()
         pending = null
         window.release()
-        cancelAlarm()
+        alarm.cancel()
     }
 
     /** È arrivato un allarme: può essere di una scadenza già sostituita, quindi si guarda solo quella corrente. */
     fun onAlarm() {
         val current = synchronized(this) { pending } ?: return
-        if (remainingMs(current.at) <= 0L) fire(current, byAlarm = true)
+        if (remainingMs(current.at) == 0L) fire(current, byAlarm = true)
     }
 
     private fun fire(fired: Pending, byAlarm: Boolean) {
-        val onDeadline = synchronized(this) {
+        synchronized(this) {
             if (pending !== fired) return // sostituita, annullata o già consegnata dall'altro mezzo
             pending = null
             processing.hold(processingMs)
             window.release()
-            cancelAlarm()
-            fired.onDeadline
+            alarm.cancel()
         }
+        fired.onDeadline()
         if (byAlarm) fired.timer?.cancel()
-        onDeadline()
         val lateness = clock.now().elapsedSince(fired.at) ?: return
         diagnostics(RuntimeDiagnostic.DeadlineFired(fired.urgency, lateness, byAlarm))
     }
 
     /** Boot diverso: già scaduta (RFC-003 §2). */
     private fun remainingMs(at: MonotonicInstant): Long = (at.elapsedSince(clock.now()) ?: 0L).coerceAtLeast(0L)
-
-    private fun setAlarm(atElapsedMs: Long, exact: Boolean) {
-        alarmMaySurvive = true
-        val type = AlarmManager.ELAPSED_REALTIME_WAKEUP
-        if (exact) {
-            try {
-                alarms.setExactAndAllowWhileIdle(type, atElapsedMs, alarmIntent())
-                return
-            } catch (e: RuntimeException) { // permesso revocato tra il controllo e la chiamata
-                diagnostics(RuntimeDiagnostic.DeadlineAlarmFailed(e.javaClass.simpleName))
-            }
-        }
-        try {
-            alarms.setAndAllowWhileIdle(type, atElapsedMs, alarmIntent())
-        } catch (e: RuntimeException) {
-            diagnostics(RuntimeDiagnostic.DeadlineAlarmFailed(e.javaClass.simpleName))
-        }
-    }
-
-    private fun cancelAlarm() {
-        if (!alarmMaySurvive) return
-        try {
-            alarms.cancel(alarmIntent())
-            alarmMaySurvive = false
-        } catch (e: RuntimeException) {
-            diagnostics(RuntimeDiagnostic.DeadlineAlarmFailed(e.javaClass.simpleName))
-        }
-    }
-
-    /** Sempre lo stesso: ogni allarme sostituisce il precedente, anche di un processo terminato. */
-    private fun alarmIntent(): PendingIntent = PendingIntent.getBroadcast(
-        context,
-        0,
-        Intent(context, DeadlineAlarmReceiver::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
 }
 
 /**
  * Riceve l'allarme delle scadenze. Il sistema tiene sveglia la CPU solo durante `onReceive`: l'host prende il proprio
- * wake lock prima di ritornare.
+ * wake lock prima di ritornare. `goAsync` tiene il processo tra quelli da non terminare finché l'host non ha finito.
  */
 class DeadlineAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        (context.applicationContext as MonitoringHostProvider).monitoringHost.onDeadlineAlarm()
+        val result: PendingResult? = goAsync()
+        (context.applicationContext as MonitoringHostProvider).monitoringHost.onDeadlineAlarm { result?.finish() }
     }
 }

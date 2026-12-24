@@ -50,11 +50,13 @@ class WakeDeadlineSchedulerTest {
     private val scope = TestScope(StandardTestDispatcher(timers))
     private val diagnostics = mutableListOf<RuntimeDiagnostic>()
     private val processing = TimedWakeLock(app, "test:processing", diagnostics::add)
+    private val window = TimedWakeLock(app, "test:window", diagnostics::add)
     private val scheduler = newScheduler()
     private var fired = 0
 
-    private fun newScheduler(context: Context = app) =
-        WakeDeadlineScheduler(context, scope, AndroidMonotonicClock(boot), processing, MARGIN, PROCESSING, diagnostics::add)
+    private fun newScheduler(context: Context = app, clock: MonotonicClock = AndroidMonotonicClock(boot)) = WakeDeadlineScheduler(
+        scope, clock, DeadlineAlarm(context, diagnostics::add), window, processing, MARGIN, PROCESSING, diagnostics::add,
+    )
 
     @Before
     fun permission() = ShadowAlarmManager.setCanScheduleExactAlarms(true)
@@ -67,8 +69,11 @@ class WakeDeadlineSchedulerTest {
 
     private fun after(ms: Long) = MonotonicInstant(boot, SystemClock.elapsedRealtime() + ms)
 
-    private fun schedule(at: MonotonicInstant, urgency: DeadlineUrgency, on: WakeDeadlineScheduler = scheduler) =
+    private fun schedule(at: MonotonicInstant, urgency: DeadlineUrgency, on: WakeDeadlineScheduler = scheduler) {
         on.scheduleAt(at, urgency) { fired++ }
+        assertEquals("mai dentro la chiamata", 0, fired)
+        timers.runCurrent() // il timer parte subito, prima di un'eventuale sospensione
+    }
 
     /** Il tempo passa con la CPU sospesa: i timer del processo non se ne accorgono. */
     private fun asleep(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
@@ -86,13 +91,13 @@ class WakeDeadlineSchedulerTest {
     @Test
     fun `a critical window holds the cpu until the deadline and is released`() {
         schedule(after(3_000), CRITICAL_WINDOW)
-        assertTrue(scheduler.window.isHeld)
+        assertTrue(window.isHeld)
         awake(2_999)
         assertEquals(0, fired)
-        assertTrue(scheduler.window.isHeld)
+        assertTrue(window.isHeld)
         awake(1)
         assertEquals(1, fired)
-        assertFalse(scheduler.window.isHeld)
+        assertFalse(window.isHeld)
         assertTrue("l'engine deve ancora elaborare il Tick", processing.isHeld)
         assertTrue("la rete di sicurezza non serve più", alarms.scheduledAlarms.isEmpty())
         asleep(PROCESSING + 1)
@@ -104,16 +109,16 @@ class WakeDeadlineSchedulerTest {
     fun `the wake lock ends by itself after the margin`() {
         schedule(after(3_000), CRITICAL_WINDOW)
         asleep(3_000 + MARGIN)
-        assertTrue(scheduler.window.isHeld)
+        assertTrue(window.isHeld)
         asleep(1)
-        assertFalse(scheduler.window.isHeld)
+        assertFalse(window.isHeld)
     }
 
     @Test
     fun `a normal deadline holds no wake lock and wakes the phone with an exact alarm`() {
         val at = after(60_000)
         schedule(at, NORMAL)
-        assertFalse(scheduler.window.isHeld)
+        assertFalse(window.isHeld)
         assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP, alarm().getType())
         assertEquals(at.elapsedMs, alarm().triggerAtMs)
         assertEquals(ShadowAlarmManager.WINDOW_EXACT, alarm().windowLengthMs)
@@ -138,7 +143,7 @@ class WakeDeadlineSchedulerTest {
                 return after(0)
             }
         }
-        val scheduler = WakeDeadlineScheduler(app, scope, clock, processing, MARGIN, PROCESSING, diagnostics::add)
+        val scheduler = newScheduler(clock = clock)
         schedule(after(1_000), NORMAL, on = scheduler)
         awake(999)
         asleep(1)
@@ -157,8 +162,8 @@ class WakeDeadlineSchedulerTest {
         assertTrue(alarm().windowLengthMs != ShadowAlarmManager.WINDOW_EXACT)
         assertTrue(alarm().isAllowWhileIdle)
 
-        ShadowAlarmManager.setCanScheduleExactAlarms(true) // concesso: vale già dalla ripianificazione successiva
-        schedule(at, NORMAL)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true) // concesso: non si aspetta la ripianificazione dell'engine
+        scheduler.rearm()
         assertEquals(ShadowAlarmManager.WINDOW_EXACT, alarm().windowLengthMs)
     }
 
@@ -167,7 +172,7 @@ class WakeDeadlineSchedulerTest {
         schedule(after(1_000), CRITICAL_WINDOW)
         val later = after(5_000)
         schedule(later, NORMAL)
-        assertFalse("finestra chiusa", scheduler.window.isHeld)
+        assertFalse("finestra chiusa", window.isHeld)
         assertEquals(later.elapsedMs, alarm().triggerAtMs)
         awake(1_000)
         scheduler.onAlarm() // allarme già in volo della scadenza sostituita
@@ -177,7 +182,7 @@ class WakeDeadlineSchedulerTest {
     }
 
     @Test
-    fun `the same deadline keeps its timer and takes the last callback`() {
+    fun `the same deadline takes the last callback`() {
         val at = after(1_000)
         schedule(at, CRITICAL_WINDOW)
         var last = 0
@@ -186,15 +191,52 @@ class WakeDeadlineSchedulerTest {
         assertEquals(0, fired)
         assertEquals(1, last)
         schedule(at, CRITICAL_WINDOW) // già scaduta e già consegnata: è una richiesta nuova
-        timers.runCurrent()
         assertEquals(1, fired)
+    }
+
+    @Test
+    fun `planning the same deadline again recovers the time slept`() {
+        val at = after(60_000)
+        schedule(at, NORMAL)
+        asleep(50_000)
+        schedule(at, NORMAL)
+        awake(10_000)
+        assertEquals(1, fired)
+        assertEquals(listOf(DeadlineFired(NORMAL, 0, byAlarm = false)), lateness())
+    }
+
+    @Test
+    fun `planning the same deadline again retries what the system refused`() {
+        var refuse = true
+        val flaky = object : ContextWrapper(app) {
+            override fun getPackageName(): String = if (refuse) throw SecurityException("system") else super.getPackageName()
+        }
+        val scheduler = newScheduler(flaky)
+        val at = after(60_000)
+        schedule(at, CRITICAL_WINDOW, on = scheduler)
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        window.release() // come se il lock non fosse mai riuscito
+        refuse = false
+        schedule(at, CRITICAL_WINDOW, on = scheduler)
+        assertEquals(at.elapsedMs, alarm().triggerAtMs)
+        assertTrue(window.isHeld)
+    }
+
+    @Test
+    fun `the fallback alarm never replaces a decision of the scheduler`() {
+        val alarm = DeadlineAlarm(app, diagnostics::add)
+        alarm.armFallback(5_000)
+        assertEquals(after(5_000).elapsedMs, alarm().triggerAtMs)
+        alarm.cancel()
+        alarm.armFallback(5_000)
+        assertTrue(alarms.scheduledAlarms.isEmpty())
     }
 
     @Test
     fun `cancel stops everything`() {
         schedule(after(1_000), CRITICAL_WINDOW)
         scheduler.cancel()
-        assertFalse(scheduler.window.isHeld)
+        assertFalse(window.isHeld)
         assertTrue(alarms.scheduledAlarms.isEmpty())
         awake(2_000)
         scheduler.onAlarm()
@@ -205,8 +247,10 @@ class WakeDeadlineSchedulerTest {
     fun `a past deadline or one of another boot fires at once and outside the caller`() {
         for (at in listOf(after(0), MonotonicInstant(BootSessionId("old"), Long.MAX_VALUE))) {
             fired = 0
-            schedule(at, NORMAL)
+            processing.release()
+            scheduler.scheduleAt(at, NORMAL) { fired++ }
             assertEquals("mai dentro la chiamata", 0, fired)
+            assertTrue("la CPU non si ferma prima della consegna", processing.isHeld)
             assertTrue(alarms.scheduledAlarms.isEmpty())
             timers.runCurrent()
             assertEquals(1, fired)

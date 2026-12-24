@@ -53,8 +53,9 @@ class HostApplication : Application(), MonitoringHostProvider, MonitoringHost {
 
     var alarms = 0
 
-    override fun onDeadlineAlarm() {
+    override fun onDeadlineAlarm(done: () -> Unit) {
         alarms++
+        done()
     }
 
     override fun onServiceStart(denied: Boolean, reason: String?) {

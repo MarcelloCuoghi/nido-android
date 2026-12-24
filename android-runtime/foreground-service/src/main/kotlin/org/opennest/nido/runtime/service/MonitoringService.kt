@@ -37,9 +37,10 @@ interface MonitoringHost {
 
     /**
      * Allarme di una scadenza, sul thread principale, forse in un processo appena avviato dall'allarme stesso. Prima di
-     * ritornare deve prendere un wake lock: dopo, la CPU può sospendersi.
+     * ritornare deve prendere un wake lock: dopo, la CPU può sospendersi. [done] va chiamato entro 10 secondi, il limite
+     * di un broadcast in foreground.
      */
-    fun onDeadlineAlarm()
+    fun onDeadlineAlarm(done: () -> Unit)
 }
 
 interface MonitoringHostProvider {
